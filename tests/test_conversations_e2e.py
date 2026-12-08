@@ -235,12 +235,46 @@ class TestConversationsAndAPI(unittest.TestCase):
                     self.assertEqual(len(user_msgs), 3)  # turn 1, turn 2, inspect turn
 
                     # Contextual "forget that" resolves the recently linked kilometres turn
-                    fg = client.post(
+                    fg1 = client.post(
                         "/chat",
                         json={
                             "user_id": "async_u",
                             "conversation_id": "async_c1",
                             "message": "Actually forget that.",
+                        },
+                    )
+                    self.assertEqual(fg1.status_code, 200)
+                    self.assertIsNotNone(fg1.json()["forgotten"])
+
+                    # Verify "What do you know about me?" and "oh! Forget about that." end-to-end via API
+                    r3 = client.post(
+                        "/chat",
+                        json={
+                            "user_id": "async_u",
+                            "conversation_id": "async_c2",
+                            "message": "I moved to Pune today.",
+                            "learn_sync": True,
+                        },
+                    )
+                    self.assertEqual(r3.status_code, 200)
+                    know = client.post(
+                        "/chat",
+                        json={
+                            "user_id": "async_u",
+                            "conversation_id": "async_c2",
+                            "message": "What do you know about me?",
+                        },
+                    )
+                    self.assertEqual(know.status_code, 200)
+                    self.assertIn("pune", know.json()["assistant_reply"].lower())
+
+                    # Contextual "oh! Forget about that." resolves recently touched Pune turn
+                    fg = client.post(
+                        "/chat",
+                        json={
+                            "user_id": "async_u",
+                            "conversation_id": "async_c2",
+                            "message": "oh! Forget about that.",
                         },
                     )
                     self.assertEqual(fg.status_code, 200)

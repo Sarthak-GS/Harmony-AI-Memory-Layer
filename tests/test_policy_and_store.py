@@ -293,6 +293,14 @@ class TestPolicyAndStore(unittest.TestCase):
             finally:
                 client.close()
 
+            # Non-Gemini providers never split/rotate keys.
+            or_cfg = replace(base, llm_provider="openrouter", chat_api_key="or-single-key")
+            or_client = LLMClient(or_cfg)
+            try:
+                self.assertEqual(or_client._api_keys, ["or-single-key"])
+            finally:
+                or_client.close()
+
     def test_prompt_omits_user_id_and_handles_vague_forget_and_inspect(self) -> None:
         self.assertTrue(is_inspect_memories_query("What do you know about me?"))
         q = extract_in_chat_forget_query(

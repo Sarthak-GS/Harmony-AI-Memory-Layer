@@ -78,11 +78,11 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
     raw_env_provider = get_setting("HARMONY_LLM_PROVIDER").lower()
     if raw_env_provider in {"openrouter", "groq", "gemini", "openai_compat", "mock"}:
         provider_raw = raw_env_provider
-    elif get_setting("OPENROUTER_API_KEYS", prefer_env_file=True) or get_setting("OPENROUTER_API_KEY", prefer_env_file=True):
+    elif get_setting("OPENROUTER_API_KEY", prefer_env_file=True):
         provider_raw = "openrouter"
     elif get_setting("GEMINI_API_KEYS", prefer_env_file=True) or get_setting("GEMINI_API_KEY", prefer_env_file=True):
         provider_raw = "gemini"
-    elif get_setting("GROQ_API_KEYS", prefer_env_file=True) or get_setting("GROQ_API_KEY", prefer_env_file=True):
+    elif get_setting("GROQ_API_KEY", prefer_env_file=True):
         provider_raw = "groq"
     elif get_setting("OPENAI_API_KEY", prefer_env_file=True):
         provider_raw = "openai_compat"
@@ -91,7 +91,7 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
     provider: ProviderName = provider_raw  # type: ignore[assignment]
 
     if provider == "groq":
-        chat_api_key = get_setting("GROQ_API_KEYS", prefer_env_file=True) or get_setting("GROQ_API_KEY", prefer_env_file=True)
+        chat_api_key = get_setting("GROQ_API_KEY", prefer_env_file=True)
         chat_base_url = (get_setting("GROQ_BASE_URL", prefer_env_file=True) or "https://api.groq.com/openai/v1").rstrip("/")
         chat_model = get_setting("HARMONY_CHAT_MODEL") or get_setting("GROQ_MODEL", prefer_env_file=True) or "openai/gpt-oss-120b"
     elif provider == "gemini":
@@ -110,7 +110,7 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
         chat_base_url = "mock://local"
         chat_model = "deterministic-local"
     else:
-        chat_api_key = get_setting("OPENROUTER_API_KEYS", prefer_env_file=True) or get_setting("OPENROUTER_API_KEY", prefer_env_file=True)
+        chat_api_key = get_setting("OPENROUTER_API_KEY", prefer_env_file=True)
         chat_base_url = (get_setting("OPENROUTER_BASE_URL", prefer_env_file=True) or "https://openrouter.ai/api/v1").rstrip("/")
         chat_model = (
             get_setting("HARMONY_CHAT_MODEL")

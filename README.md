@@ -32,7 +32,7 @@ ollama pull nomic-embed-text
 
 ### Step 2: Configure `.env` (API keys & providers)
 
-Run the helper (or copy `.env.example` to `.env`). All providers accept multiple comma-separated keys for automatic `429` rotation:
+Run the helper (or copy `.env.example` to `.env`). For **Gemini**, comma-separated keys enable automatic `429` key rotation:
 
 ```bash
 # Option A: OpenRouter (free tier, 50 requests/day per free key)
@@ -56,7 +56,7 @@ harmony-memory check --provider gemini      # or openrouter / groq / mock
 
 > **Notes on Free-Tier Providers & Models:**
 > - **Google Gemini (`gemini-2.5-flash-lite` default, `gemini-flash-lite-latest`, `gemini-2.5-flash`):** All three support strict `json_schema` extraction via Google's `/v1beta/openai` endpoint (`gemini-2.5-flash-lite` is fastest; `gemini-flash-lite-latest` is a separate daily quota pool with slightly higher latency; `gemini-2.5-flash` is slower due to thinking; avoid `gemini-flash-latest` which returned transient `503`). Free AI Studio tier allows `20` req/day per project per model (`10-15` RPM), so listing multiple project keys comma-separated in `GEMINI_API_KEY` automatically rotates across keys and applies a temporary cooldown (~60s max, never permanently banning a key) before retrying recovered keys.
-> - **OpenRouter (`nvidia/nemotron-3.5-super-vl:free`):** Free accounts (`0` credits) allow **`50` `:free` requests/day**. Running the entire 30-conversation `data/conversations.jsonl` file with a live LLM consumes ~30 requests. You can also list multiple comma-separated keys in `OPENROUTER_API_KEY`.
+> - **OpenRouter (`nvidia/nemotron-3.5-super-vl:free`):** Free accounts (`0` credits) allow **`50` `:free` requests/day**. Running the entire 30-conversation `data/conversations.jsonl` file with a live LLM consumes ~30 requests.
 > - **Groq (`openai/gpt-oss-120b`, alternative `qwen/qwen3.8-27b`):** Free tier allows `1,000` req/day, but `8,000` tokens/minute (our retry logic handles `429` waits automatically).
 > - **Local Ollama (`nomic-embed-text:latest`):** Unlimited and free for query/memory embeddings! Our client omits `"dimensions"` automatically so Ollama's `768`-dim model works without errors.
 > - **`.env` Precedence Note:** API keys (`GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`) in `.env` take priority over stale shell environment variables with the same name, while `--provider` / `HARMONY_LLM_PROVIDER` and `--model` / `HARMONY_CHAT_MODEL` override `.env` per command.

@@ -101,11 +101,16 @@ def extraction_json_schema() -> dict[str, Any]:
 
 
 class LLMClient:
-    """Structured OpenRouter / Groq / OpenAI-compatible client with rate-limit backoff."""
+    """OpenAI-compatible client (with Gemini multi-key cooldown rotation and retry backoff)."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self._api_keys = [k.strip() for k in settings.chat_api_key.split(",") if k.strip()]
+        # Multi-key rotation is enabled only for Gemini; other providers use a single configured key.
+        if settings.llm_provider == "gemini":
+            self._api_keys = [k.strip() for k in settings.chat_api_key.split(",") if k.strip()]
+        else:
+            single = settings.chat_api_key.strip()
+            self._api_keys = [single] if single else []
         self._key_idx = 0
         self._cooldown_until: dict[int, float] = {}
         self._key_lock = threading.Lock()
