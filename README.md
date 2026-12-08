@@ -4,9 +4,60 @@ A standalone, fast (`< 300 ms` recall), privacy-aware long-term memory layer and
 
 It supports:
 1. **Learn** durable user facts, preferences, plans, and constraints from conversations (with exact source quotes).
-2. **Use across new conversations** (`user_id`-scoped hybrid FTS5 + Ollama vector search, `< 30 ms` typical latency).
+2. **Use across new conversations** (`user_id`-scoped hybrid FTS5 + vector cosine search via local Ollama or OpenAI embeddings, `< 30 ms` typical local latency, hard-capped `< 300 ms`).
 3. **See & Delete** stored memories via UI, CLI, REST API, or directly in chat (`"What do you remember about me?"`, `"forget that"`, `"forget what I told you about my job search"`), backed by **immediate atomic erasure + tombstones**.
 4. **Update facts & preferences cleanly** (`"I moved to Pune"`, `"switch to kilometres"`) while preserving `past -> current` version history.
+
+---
+
+## Models We Used & How to Use Your Own (Zero Guesswork)
+
+You do **not** have to guess env vars, endpoints, or defaults. Everything is configurable via CLI flags (`--provider`, `--model`) or environment variables / `.env`:
+
+### 1. Chat & Memory-Extraction LLMs
+
+| Provider | Default Model We Used | API Endpoint (`Base URL`) | API Key Variable | How to Switch Chat Model |
+|---|---|---|---|---|
+| **Google Gemini** (`gemini`) | `gemini-2.5-flash-lite` *(auto-falls back on `429`/`503` to `gemini-flash-lite-latest` -> `gemini-2.5-flash`)* | `https://generativelanguage.googleapis.com/v1beta/openai` | `GEMINI_API_KEY` *(or `GEMINI_API_KEYS`; comma-separated rotation)* | `--model <id>`, `GEMINI_MODEL`, or `HARMONY_CHAT_MODEL` |
+| **OpenRouter** (`openrouter`) | `nvidia/nemotron-3.5-super-vl:free` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | `--model <id>`, `OPENROUTER_MODEL`, or `HARMONY_CHAT_MODEL` |
+| **Groq** (`groq`) | `openai/gpt-oss-120b` *(also tested `qwen/qwen3.8-27b`)* | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | `--model <id>`, `GROQ_MODEL`, or `HARMONY_CHAT_MODEL` |
+| **OpenAI / OpenAI-compatible** (`openai` / `openai_compat`) | `gpt-4o-mini` | `https://api.openai.com/v1` *(override via `OPENAI_BASE_URL`)* | `OPENAI_API_KEY` | `--model <id>`, `OPENAI_MODEL`, or `HARMONY_CHAT_MODEL` |
+| **Offline Test Mode** (`mock`) | `deterministic-local` | Local in-process | *(none; deterministic test double only)* | `--provider mock` |
+
+* **Strict key check (no silent mock fallback):** Non-`mock` providers raise `API key required` immediately if no key is configured.
+* **Auto-detection order (when `HARMONY_LLM_PROVIDER` / `--provider` is omitted):** `OPENROUTER_API_KEY` -> `GEMINI_API_KEYS`/`GEMINI_API_KEY` -> `GROQ_API_KEY` -> `OPENAI_API_KEY`. On a clean checkout with only `OPENAI_API_KEY` set, OpenAI is chosen automatically.
+
+### 2. Embedding Models (Semantic Vector Search)
+
+| Embedding Backend | Default Model We Used | Vector Dims | When Auto-Selected | Latency Budget | How to Override |
+|---|---|---|---|---|---|
+| **Local Ollama** (`ollama`) | `nomic-embed-text:latest` | `768` | Default for `gemini`, `openrouter`, `groq`, and `mock` | `120 ms` (`~11–20 ms` actual) | `OLLAMA_EMBED_MODEL` / `HARMONY_EMBED_MODEL`, URL via `OLLAMA_BASE_URL`, force with `HARMONY_EMBED_PROVIDER=ollama` |
+| **OpenAI Embeddings** (`openai`) | `text-embedding-3-small` | `1536` | Automatically selected whenever `openai` / `OPENAI_API_KEY` LLM mode is active *(no Ollama needed)* | `220 ms` *(capped inside `retrieval_budget_ms=250`)* | `OPENAI_EMBED_MODEL` / `HARMONY_EMBED_MODEL`, key via `OPENAI_EMBED_API_KEY` or `OPENAI_API_KEY`, base URL via `OPENAI_EMBED_BASE_URL` / `OPENAI_BASE_URL`, force with `HARMONY_EMBED_PROVIDER=openai` |
+| **Disabled (BM25 only)** | — | — | When `HARMONY_ENABLE_EMBEDDINGS=false` | `~1–5 ms` | Set `HARMONY_ENABLE_EMBEDDINGS=false` (SQLite FTS5 lexical search still runs) |
+
+* **Why `"dimensions"` is omitted:** Neither Ollama (`nomic-embed-text`) nor OpenAI (`text-embedding-3-*`) requires an explicit `"dimensions"` field; omitting it lets both work natively on `/v1/embeddings`.
+* **Fresh DB tip when switching embedding models:** Vector cosine comparison skips mismatched lengths safely (`768` vs `1536`), so pass a fresh `HARMONY_DB_PATH=/tmp/test.db` or delete `data/harmony_memory.db` if you change embedding models mid-stream.
+
+### 3. Ready-to-Run Examples With Custom Models or Keys (No `.env` Required)
+
+```bash
+conda activate projects_env
+
+# 1. Pure OpenAI evaluator setup (no Ollama required — uses gpt-4o-mini + text-embedding-3-small):
+OPENAI_API_KEY="sk-..." harmony-memory serve
+
+# 2. Custom OpenAI chat + embedding models:
+OPENAI_API_KEY="sk-..." OPENAI_MODEL="gpt-4.1-mini" OPENAI_EMBED_MODEL="text-embedding-3-large" harmony-memory serve
+
+# 3. Mix Groq/Gemini chat with OpenAI embeddings (if you don't run Ollama locally):
+GROQ_API_KEY="gsk_..." OPENAI_API_KEY="sk-..." HARMONY_LLM_PROVIDER=groq HARMONY_EMBED_PROVIDER=openai harmony-memory serve
+
+# 4. OpenAI chat with local Ollama embeddings (different Ollama model):
+OPENAI_API_KEY="sk-..." HARMONY_EMBED_PROVIDER=ollama OLLAMA_EMBED_MODEL="mxbai-embed-large" harmony-memory serve
+
+# 5. Any OpenAI-compatible proxy / vLLM / LiteLLM / Azure-style gateway:
+OPENAI_API_KEY="sk-..." OPENAI_BASE_URL="http://localhost:4000/v1" HARMONY_CHAT_MODEL="your-model" HARMONY_EMBED_PROVIDER=ollama harmony-memory serve
+```
 
 ---
 
@@ -51,10 +102,10 @@ python scripts/setup_local_env.py --provider openai --policy consent --openai-ke
 python scripts/setup_local_env.py --provider mock --policy consent
 ```
 
-Verify your active configuration + Ollama connectivity before launching:
+Verify your active configuration + embedding connectivity before launching:
 ```bash
 conda activate projects_env
-harmony-memory check --provider gemini      # or openrouter / groq / mock
+harmony-memory check --provider gemini      # or openrouter / groq / openai / mock
 ```
 
 > **Notes on Free-Tier Providers & Models:**
@@ -178,7 +229,7 @@ conda activate projects_env
 python -m unittest tests/test_policy_and_store.py tests/test_conversations_e2e.py -v
 ```
 
-### 2. Run the 30-conversation benchmark evaluator with live local Ollama embeddings
+### 2. Run the 30-conversation benchmark evaluator with live embeddings (Ollama or OpenAI)
 ```bash
 # Offline deterministic extractor + live Ollama embeddings (tests <300ms recall across all 6 users u1..u6):
 python scripts/run_conversations_eval.py --provider mock
@@ -191,7 +242,7 @@ python scripts/run_conversations_eval.py --provider groq
 python scripts/run_conversations_eval.py --provider openai
 ```
 
-### 3. Run live provider integration smoke test (Ollama + chosen provider)
+### 3. Run live provider integration smoke test (Configured embedder + chosen chat provider)
 ```bash
 HARMONY_LLM_PROVIDER=gemini python -m unittest tests/test_live_providers.py -v
 HARMONY_LLM_PROVIDER=openrouter python -m unittest tests/test_live_providers.py -v
@@ -206,12 +257,12 @@ OPENAI_API_KEY=sk-... python -m unittest tests/test_live_providers.py -v
 | Method & Path | Purpose | Example |
 |---|---|---|
 | `GET /` | Web Chat & Memory Inspector UI | Browser `http://127.0.0.1:8000/` |
-| `GET /health` | Service, LLM config & Ollama embedding probe | `curl -s http://127.0.0.1:8000/health` |
+| `GET /health` | Service, LLM config & embedding backend probe | `curl -s http://127.0.0.1:8000/health` |
 | `GET /metrics` | Live `p50`/`p95`/`max` recall ms & token cost estimate | `curl -s http://127.0.0.1:8000/metrics` |
 | `POST /chat` | Turn chat + `<300ms` recall + `"forget that"` + async/sync learn | `curl -s -X POST http://127.0.0.1:8000/chat -H 'Content-Type: application/json' -d '{"user_id":"u1","conversation_id":"s1","message":"I moved to Pune","learn_sync":true}'` |
 | `POST /ingest` | Batch ingest a multi-turn conversation JSON object | Same schema as `data/conversations.jsonl` |
 | `GET /memories?user_id=u1&status=all` | List `current` / `past` / `retracted` memories | `curl -s 'http://127.0.0.1:8000/memories?user_id=u1&status=all'` |
-| `POST /memories/search` | Hybrid FTS5 + Ollama cosine search | `curl -s -X POST http://127.0.0.1:8000/memories/search -H 'Content-Type: application/json' -d '{"user_id":"u1","query":"Where does the user live?"}'` |
+| `POST /memories/search` | Hybrid FTS5 + cosine vector search (Ollama / OpenAI) | `curl -s -X POST http://127.0.0.1:8000/memories/search -H 'Content-Type: application/json' -d '{"user_id":"u1","query":"Where does the user live?"}'` |
 | `POST /memories/forget` | Delete by query or explicit IDs + create tombstones | `curl -s -X POST http://127.0.0.1:8000/memories/forget -H 'Content-Type: application/json' -d '{"user_id":"u1","query":"job search"}'` |
 | `DELETE /memories/{memory_id}?user_id=u1` | Delete one memory by ID immediately | `curl -s -X DELETE 'http://127.0.0.1:8000/memories/mem_xxx?user_id=u1'` |
 | `GET /memories/{memory_id}/history?user_id=u1` | Return `past <-> current` version chain | `curl -s 'http://127.0.0.1:8000/memories/mem_xxx/history?user_id=u1'` |
