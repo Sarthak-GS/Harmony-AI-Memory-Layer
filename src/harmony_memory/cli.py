@@ -47,7 +47,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
             f"[bold cyan]Harmony Memory Service[/bold cyan]\n"
             f"Web UI & API : http://{host}:{port}\n"
             f"Provider     : {settings.llm_provider} ({settings.chat_model})\n"
-            f"Embeddings   : Ollama {settings.ollama_embed_model} (enabled={settings.enable_embeddings})\n"
+            f"Embeddings   : {settings.embed_provider}:{settings.ollama_embed_model} (enabled={settings.enable_embeddings})\n"
             f"Policy       : {settings.sensitivity_policy}\n"
             f"Database     : {settings.db_path}",
             title="Starting",
@@ -82,7 +82,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
             f"provider={settings.llm_provider}, model={settings.chat_model}, base={settings.chat_base_url}",
         )
         table.add_row(
-            "Embeddings (Ollama)",
+            f"Embeddings ({settings.embed_provider})",
             "[green]OK[/green]" if emb.get("ok") else "[yellow]UNAVAILABLE[/yellow]",
             json.dumps(emb),
         )

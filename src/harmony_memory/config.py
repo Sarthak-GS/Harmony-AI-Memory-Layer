@@ -11,6 +11,7 @@ from dotenv import dotenv_values
 
 SensitivityPolicy = Literal["strict", "consent", "permissive"]
 ProviderName = Literal["openrouter", "groq", "gemini", "openai_compat", "mock"]
+EmbedProvider = Literal["ollama", "openai"]
 
 
 def _env_bool(value: str | None, default: bool) -> bool:
@@ -46,6 +47,7 @@ class Settings:
     host: str
     port: int
     assistant_reply_enabled: bool = True
+    embed_provider: EmbedProvider = "ollama"
 
 
 def load_settings(env_file: str | Path | None = None) -> Settings:
@@ -128,21 +130,65 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
     default_db = Path(__file__).resolve().parents[2] / "data" / "harmony_memory.db"
     db_path = Path(get_setting("HARMONY_DB_PATH") or str(default_db)).expanduser().resolve()
 
+    raw_embed_prov = get_setting("HARMONY_EMBED_PROVIDER").lower()
+    harmony_embed_model = get_setting("HARMONY_EMBED_MODEL")
+    has_openai_embed_key = bool(
+        get_setting("OPENAI_EMBED_API_KEY", prefer_env_file=True)
+        or get_setting("OPENAI_API_KEY", prefer_env_file=True)
+    )
+    if raw_embed_prov in {"openai", "openai_compat"}:
+        embed_provider: EmbedProvider = "openai"
+    elif raw_embed_prov == "ollama":
+        embed_provider = "ollama"
+    elif provider == "openai_compat":
+        embed_provider = "openai"
+    elif harmony_embed_model and "nomic" not in harmony_embed_model.lower() and has_openai_embed_key:
+        embed_provider = "openai"
+    else:
+        embed_provider = "ollama"
+
+    if embed_provider == "openai":
+        embed_base_url = (
+            get_setting("OPENAI_EMBED_BASE_URL", prefer_env_file=True)
+            or get_setting("OPENAI_BASE_URL", prefer_env_file=True)
+            or "https://api.openai.com/v1"
+        ).rstrip("/")
+        embed_model = (
+            get_setting("HARMONY_EMBED_MODEL")
+            or get_setting("OPENAI_EMBED_MODEL", prefer_env_file=True)
+            or "text-embedding-3-small"
+        )
+        embed_api_key = (
+            get_setting("OPENAI_EMBED_API_KEY", prefer_env_file=True)
+            or get_setting("OPENAI_API_KEY", prefer_env_file=True)
+        )
+        default_embed_timeout = 220
+    else:
+        embed_base_url = (get_setting("OLLAMA_BASE_URL", prefer_env_file=True) or "http://127.0.0.1:11434/v1").rstrip("/")
+        embed_model = (
+            get_setting("HARMONY_EMBED_MODEL")
+            or get_setting("OLLAMA_EMBED_MODEL", prefer_env_file=True)
+            or "nomic-embed-text:latest"
+        )
+        embed_api_key = get_setting("OLLAMA_EMBED_API_KEY", prefer_env_file=True) or "ollama"
+        default_embed_timeout = 120
+
     return Settings(
         llm_provider=provider,
         chat_api_key=chat_api_key,
         chat_base_url=chat_base_url,
         chat_model=chat_model,
         chat_timeout_s=float(_env_int(get_setting("HARMONY_CHAT_TIMEOUT_S"), 45, minimum=5)),
-        ollama_base_url=(get_setting("OLLAMA_BASE_URL", prefer_env_file=True) or "http://127.0.0.1:11434/v1").rstrip("/"),
-        ollama_embed_model=get_setting("OLLAMA_EMBED_MODEL", prefer_env_file=True) or "nomic-embed-text:latest",
-        ollama_embed_api_key=get_setting("OLLAMA_EMBED_API_KEY", prefer_env_file=True) or "ollama",
+        ollama_base_url=embed_base_url,
+        ollama_embed_model=embed_model,
+        ollama_embed_api_key=embed_api_key,
         enable_embeddings=_env_bool(get_setting("HARMONY_ENABLE_EMBEDDINGS"), True),
-        embed_timeout_ms=_env_int(get_setting("HARMONY_EMBED_TIMEOUT_MS"), 120, minimum=20),
+        embed_timeout_ms=_env_int(get_setting("HARMONY_EMBED_TIMEOUT_MS"), default_embed_timeout, minimum=20),
         sensitivity_policy=sensitivity_policy,
         retrieval_budget_ms=_env_int(get_setting("HARMONY_RETRIEVAL_BUDGET_MS"), 250, minimum=50),
         db_path=db_path,
         host=get_setting("HARMONY_HOST") or "127.0.0.1",
         port=_env_int(get_setting("HARMONY_PORT"), 8000, minimum=1),
         assistant_reply_enabled=_env_bool(get_setting("HARMONY_ASSISTANT_REPLY"), True),
+        embed_provider=embed_provider,
     )

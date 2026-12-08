@@ -426,6 +426,52 @@ class TestPolicyAndStore(unittest.TestCase):
             self.assertEqual(oa_cfg.chat_api_key, "sk-proj-test")
             self.assertEqual(oa_cfg.chat_base_url, "https://api.openai.com/v1")
             self.assertEqual(oa_cfg.chat_model, "gpt-4.1-mini")
+            self.assertEqual(oa_cfg.embed_provider, "openai")
+            self.assertEqual(oa_cfg.ollama_embed_model, "text-embedding-3-small")
+            self.assertEqual(oa_cfg.ollama_embed_api_key, "sk-proj-test")
+            self.assertEqual(oa_cfg.embed_timeout_ms, 220)
+
+            # Verify explicit OpenAI embedding override even when chat uses Gemini, and Ollama override when using OpenAI
+            with patch.dict(os.environ, {"GEMINI_API_KEY": "gk", "OPENAI_API_KEY": "ok", "HARMONY_EMBED_PROVIDER": "openai", "OPENAI_EMBED_MODEL": "text-embedding-3-large"}, clear=True):
+                mix_cfg = load_settings(env_file=missing_env)
+            self.assertEqual(mix_cfg.embed_provider, "openai")
+            self.assertEqual(mix_cfg.ollama_embed_model, "text-embedding-3-large")
+            self.assertEqual(mix_cfg.ollama_embed_api_key, "ok")
+
+            with patch.dict(os.environ, {"OPENAI_API_KEY": "ok", "HARMONY_EMBED_PROVIDER": "ollama"}, clear=True):
+                ol_cfg = load_settings(env_file=missing_env)
+            self.assertEqual(ol_cfg.llm_provider, "openai_compat")
+            self.assertEqual(ol_cfg.embed_provider, "ollama")
+            self.assertEqual(ol_cfg.ollama_embed_model, "nomic-embed-text:latest")
+
+            # Verify OpenAI /v1/embeddings HTTP contract works (mocked transport, 1536-dim vector + query recall)
+            from harmony_memory.embeddings import EmbeddingClient
+            emb_requests: list[dict[str, object]] = []
+
+            def emb_handler(request: httpx.Request) -> httpx.Response:
+                emb_requests.append({"auth": request.headers.get("authorization"), "body": json.loads(request.content.decode("utf-8"))})
+                vec = [0.5] * 1536
+                return httpx.Response(200, json={"data": [{"embedding": vec}]})
+
+            emb_client = EmbeddingClient(oa_cfg)
+            emb_headers = dict(emb_client._client.headers)
+            emb_client._client.close()
+            emb_client._client = httpx.Client(
+                transport=httpx.MockTransport(emb_handler),
+                base_url="https://api.openai.com/v1",
+                headers=emb_headers,
+            )
+            try:
+                vecs = emb_client.embed_many(["User runs a bakery."])
+                self.assertEqual(len(vecs), 1)
+                self.assertEqual(len(vecs[0] or []), 1536)
+                self.assertEqual(emb_requests[0]["auth"], "Bearer sk-proj-test")
+                self.assertEqual(emb_requests[0]["body"], {"model": "text-embedding-3-small", "input": ["User runs a bakery."]})
+                q_vec, err = emb_client.embed_query_fast("bakery")
+                self.assertIsNone(err)
+                self.assertEqual(len(q_vec or []), 1536)
+            finally:
+                emb_client.close()
 
             # Verify live reply raises upstream error cleanly instead of falling back to mock prose
             bad_client = LLMClient(replace(oa_cfg, chat_model="gpt-4o-mini"))

@@ -1,4 +1,4 @@
-"""Fast local Ollama embedding client with hard latency budget and LRU cache."""
+"""OpenAI-compatible & local Ollama embedding client with hard latency budget and LRU cache."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from harmony_memory.config import Settings
 
 
 class EmbeddingClient:
-    """Calls Ollama `/v1/embeddings` without sending `dimensions` (required for nomic-embed-text)."""
+    """Calls Ollama or OpenAI `/v1/embeddings` without forcing `dimensions` (safe for nomic-embed-text & text-embedding-3-*)."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -49,6 +49,8 @@ class EmbeddingClient:
         """Embed texts for ingestion/writes (not on the 300ms reply hot path)."""
         if not self.enabled or not texts:
             return [None for _ in texts]
+        if self.settings.embed_provider == "openai" and not self.settings.ollama_embed_api_key.strip():
+            return [None for _ in texts]
 
         results: list[list[float] | None] = [self._get_cached(t) for t in texts]
         missing_idx = [i for i, v in enumerate(results) if v is None]
@@ -78,6 +80,8 @@ class EmbeddingClient:
         """Embed a single retrieval query strictly within the millisecond budget."""
         if not self.enabled:
             return None, "embeddings_disabled"
+        if self.settings.embed_provider == "openai" and not self.settings.ollama_embed_api_key.strip():
+            return None, "embed_missing_api_key"
         cached = self._get_cached(text)
         if cached is not None:
             return cached, None
@@ -105,9 +109,22 @@ class EmbeddingClient:
             return None, f"embed_unavailable:{type(exc).__name__}"
 
     def probe(self) -> dict[str, object]:
-        """Health diagnostic for Ollama embedding model."""
+        """Health diagnostic for the configured embedding model (Ollama or OpenAI)."""
         if not self.enabled:
-            return {"enabled": False, "ok": True, "model": self.settings.ollama_embed_model}
+            return {
+                "enabled": False,
+                "ok": True,
+                "provider": self.settings.embed_provider,
+                "model": self.settings.ollama_embed_model,
+            }
+        if self.settings.embed_provider == "openai" and not self.settings.ollama_embed_api_key.strip():
+            return {
+                "enabled": True,
+                "ok": False,
+                "provider": "openai",
+                "model": self.settings.ollama_embed_model,
+                "error": "OPENAI_API_KEY required for OpenAI embeddings",
+            }
         t0 = time.perf_counter()
         try:
             resp = self._client.post(
@@ -121,6 +138,7 @@ class EmbeddingClient:
                 return {
                     "enabled": True,
                     "ok": True,
+                    "provider": self.settings.embed_provider,
                     "model": self.settings.ollama_embed_model,
                     "dimensions": dims,
                     "latency_ms": latency_ms,
@@ -128,6 +146,7 @@ class EmbeddingClient:
             return {
                 "enabled": True,
                 "ok": False,
+                "provider": self.settings.embed_provider,
                 "model": self.settings.ollama_embed_model,
                 "error": f"HTTP {resp.status_code}: {resp.text[:200]}",
             }
@@ -135,6 +154,7 @@ class EmbeddingClient:
             return {
                 "enabled": True,
                 "ok": False,
+                "provider": self.settings.embed_provider,
                 "model": self.settings.ollama_embed_model,
                 "error": str(exc),
             }
