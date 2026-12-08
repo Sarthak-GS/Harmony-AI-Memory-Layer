@@ -480,7 +480,7 @@ class MemoryStore:
         query_embedding: list[float] | None = None,
         top_k: int = 8,
         include_past: bool = False,
-        min_score: float = 0.22,
+        min_score: float = 0.24,
     ) -> tuple[list[MemoryHit], list[MemoryRecord]]:
         """Hybrid BM25 (FTS5) + Cosine similarity search over user's stored memories."""
         status_filter = "all" if include_past else "current"

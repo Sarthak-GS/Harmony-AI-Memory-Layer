@@ -32,7 +32,7 @@ class TestLiveProviders(unittest.TestCase):
                         conversation_id="live_ol_1",
                         user_id="u_ol",
                         messages=[
-                            ConversationTurn(role="user", content="I run a sourdough bakery in Hackney called Rise & Crumb.")
+                            ConversationTurn(role="user", content="I run a small bakery in Hackney, Rise & Crumb.")
                         ],
                     )
                 )
@@ -40,6 +40,10 @@ class TestLiveProviders(unittest.TestCase):
                 self.assertTrue(ret.used_embeddings)
                 self.assertLessEqual(ret.retrieval_ms, 300.0)
                 self.assertTrue(any("hackney" in h.memory.statement.lower() for h in ret.hits))
+
+                unrelated = layer.retrieve(user_id="u_ol", query="How do I invert a binary tree in Python?")
+                self.assertLessEqual(unrelated.retrieval_ms, 300.0)
+                self.assertEqual(unrelated.hits, [])
             finally:
                 layer.close()
 
