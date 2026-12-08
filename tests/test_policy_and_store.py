@@ -430,6 +430,7 @@ class TestPolicyAndStore(unittest.TestCase):
             self.assertEqual(oa_cfg.ollama_embed_model, "text-embedding-3-small")
             self.assertEqual(oa_cfg.ollama_embed_api_key, "sk-proj-test")
             self.assertEqual(oa_cfg.embed_timeout_ms, 220)
+            self.assertTrue(str(oa_cfg.db_path).endswith(str(Path("data") / "harmony_memory.db")))
 
             # Verify explicit OpenAI embedding override even when chat uses Gemini, and Ollama override when using OpenAI
             with patch.dict(os.environ, {"GEMINI_API_KEY": "gk", "OPENAI_API_KEY": "ok", "HARMONY_EMBED_PROVIDER": "openai", "OPENAI_EMBED_MODEL": "text-embedding-3-large"}, clear=True):

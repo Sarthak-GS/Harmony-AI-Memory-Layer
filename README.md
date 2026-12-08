@@ -106,10 +106,25 @@ python scripts/setup_local_env.py --provider groq --policy consent --groq-key "g
 python scripts/setup_local_env.py --provider mock --policy consent
 ```
 
-Verify your active configuration + embedding connectivity before launching:
+### Step 3: Mandatory Pre-Flight Check (`Run Before Evaluating or Serving`)
+
+**Always run `harmony-memory check` before launching the server, CLI, or unseen conversation tests.** This verifies your API key, embedding service, and local SQLite path cleanly in one table (exit code `0` = ready; `1` = fix the highlighted config first):
+
 ```bash
-harmony-memory check --provider openai      # or gemini / openrouter / groq / mock
+# Auto-detects provider from .env / exported API keys:
+harmony-memory check
+
+# Or test a specific provider explicitly:
+OPENAI_API_KEY="sk-..." harmony-memory check --provider openai
+harmony-memory check --provider gemini
+harmony-memory check --provider groq
+harmony-memory check --provider openrouter
 ```
+
+What green output looks like:
+* **`Chat LLM` -> `CONFIGURED`** *(if it shows `MISSING KEY`, set the missing API key env var before continuing)*
+* **`Embeddings` -> `OK`** *(shows live Ollama `768`-dim or OpenAI `1536`-dim latency; if `UNAVAILABLE`, start Ollama or pass `OPENAI_API_KEY` / `HARMONY_EMBED_PROVIDER=openai`)*
+* **`SQLite Store` -> `OK`** *(automatically resolves to `<your-cloned-repo>/data/harmony_memory.db` — or `HARMONY_DB_PATH` — on every machine with zero hardcoded paths)*
 
 > **Notes on Providers & Models:**
 > - **Google Gemini (`gemini-2.5-flash-lite` default, `gemini-flash-lite-latest`, `gemini-2.5-flash`):** All three support strict `json_schema` extraction via Google's `/v1beta/openai` endpoint (`gemini-2.5-flash-lite` is fastest; `gemini-flash-lite-latest` is a separate daily quota pool; `gemini-2.5-flash` is slower due to thinking; avoid `gemini-flash-latest` which returned transient `503`). Free AI Studio tier allows `20` req/day per project per model (`10-15` RPM), so listing multiple project keys comma-separated in `GEMINI_API_KEY` automatically rotates across keys and temporarily falls back from `gemini-2.5-flash-lite` -> `gemini-flash-lite-latest` -> `gemini-2.5-flash` (~60s cooldown, never permanently banning any key or model).
@@ -222,7 +237,8 @@ harmony-memory ingest-jsonl data/conversations.jsonl
 
 ## Running on Unknown / Unseen Conversations (Evaluator Guide)
 
-Use any live provider key (`OPENAI_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, or `OPENROUTER_API_KEY`) — **never use `--provider mock` for unseen conversations**, as `mock` is only an offline deterministic test fixture for `data/conversations.jsonl`.
+1. **First run `harmony-memory check` (or `OPENAI_API_KEY="sk-..." harmony-memory check --provider openai`)** to confirm your API key, embedding model (`OK`), and SQLite path are green (exit code `0`).
+2. Use any live provider key (`OPENAI_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, or `OPENROUTER_API_KEY`) — **never use `--provider mock` for unseen conversations**, as `mock` is only an offline deterministic test fixture for `data/conversations.jsonl`.
 
 ### Option A: Batch-ingest any unseen `.jsonl` file + inspect results
 Each line in your unseen `.jsonl` file should match:

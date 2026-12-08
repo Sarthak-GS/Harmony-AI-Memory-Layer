@@ -127,7 +127,9 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
         policy_raw = "consent"
     sensitivity_policy: SensitivityPolicy = policy_raw  # type: ignore[assignment]
 
-    default_db = Path(__file__).resolve().parents[2] / "data" / "harmony_memory.db"
+    repo_root = Path(__file__).resolve().parents[2]
+    base_dir = repo_root if (repo_root / "pyproject.toml").exists() else Path.cwd()
+    default_db = base_dir / "data" / "harmony_memory.db"
     db_path = Path(get_setting("HARMONY_DB_PATH") or str(default_db)).expanduser().resolve()
 
     raw_embed_prov = get_setting("HARMONY_EMBED_PROVIDER").lower()
