@@ -253,22 +253,20 @@ class TestPolicyAndStore(unittest.TestCase):
                 cfg_oa = load_settings(env_file=openai_env)
             self.assertEqual(cfg_oa.llm_provider, "openai_compat")
 
-            seen_auth: list[str] = []
-            fail_key2 = False
+            seen_auth: list[tuple[str, str]] = []
+            fail_key1_primary = True
+            fail_key2_primary = False
 
             def handler(request: httpx.Request) -> httpx.Response:
+                payload = json.loads(request.content.decode("utf-8"))
+                req_model = payload.get("model", "")
                 auth = request.headers.get("authorization", "")
-                seen_auth.append(auth)
-                if len(seen_auth) == 1:
-                    return httpx.Response(
-                        429,
-                        json={"error": "GenerateRequestsPerDayPerProjectPerModel-FreeTier exceeded"},
-                    )
-                if fail_key2 and auth == "Bearer valid-key-2":
-                    return httpx.Response(
-                        429,
-                        json={"error": "Rate limit hit temporarily"},
-                    )
+                seen_auth.append((auth, req_model))
+                if req_model == "gemini-2.5-flash-lite":
+                    if auth == "Bearer valid-key-1" and fail_key1_primary:
+                        return httpx.Response(429, json={"error": "GenerateRequestsPerDayPerProjectPerModel-FreeTier exceeded"})
+                    if auth == "Bearer valid-key-2" and fail_key2_primary:
+                        return httpx.Response(429, json={"error": "Rate limit hit temporarily"})
                 return httpx.Response(
                     200,
                     json={"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]},
@@ -280,16 +278,22 @@ class TestPolicyAndStore(unittest.TestCase):
             try:
                 out, _, _ = client._chat_completion(messages=[{"role": "user", "content": "hi"}])
                 self.assertEqual(out, "ok")
-                self.assertEqual(seen_auth, ["Bearer valid-key-1", "Bearer valid-key-2"])
+                self.assertEqual(seen_auth, [("Bearer valid-key-1", "gemini-2.5-flash-lite"), ("Bearer valid-key-2", "gemini-2.5-flash-lite")])
                 # Subsequent calls keep using valid-key-2 while valid-key-1 is in temporary cooldown.
                 out2, _, _ = client._chat_completion(messages=[{"role": "user", "content": "hi2"}])
                 self.assertEqual(out2, "ok")
-                self.assertEqual(seen_auth[-1], "Bearer valid-key-2")
-                # Keys are NEVER permanently blacklisted: when valid-key-2 later 429s, valid-key-1 is retried & recovers!
-                fail_key2 = True
+                self.assertEqual(seen_auth[-1], ("Bearer valid-key-2", "gemini-2.5-flash-lite"))
+                # Keys are NEVER permanently blacklisted: when key-1 recovers and key-2 hits 429, key-1 succeeds again!
+                fail_key1_primary = False
+                fail_key2_primary = True
                 out3, _, _ = client._chat_completion(messages=[{"role": "user", "content": "hi3"}])
                 self.assertEqual(out3, "ok")
-                self.assertEqual(seen_auth[-1], "Bearer valid-key-1")
+                self.assertEqual(seen_auth[-1], ("Bearer valid-key-1", "gemini-2.5-flash-lite"))
+                # When ALL keys 429 on gemini-2.5-flash-lite, Gemini falls back cleanly to gemini-flash-lite-latest!
+                fail_key1_primary = True
+                out4, _, _ = client._chat_completion(messages=[{"role": "user", "content": "hi4"}])
+                self.assertEqual(out4, "ok")
+                self.assertEqual(seen_auth[-1][1], "gemini-flash-lite-latest")
             finally:
                 client.close()
 
@@ -303,6 +307,7 @@ class TestPolicyAndStore(unittest.TestCase):
 
     def test_prompt_omits_user_id_and_handles_vague_forget_and_inspect(self) -> None:
         self.assertTrue(is_inspect_memories_query("What do you know about me?"))
+        self.assertTrue(is_inspect_memories_query("Do you have any saved info of me?"))
         q = extract_in_chat_forget_query(
             "oh! Forget about that.",
             recent_turns=[ConversationTurn(role="user", content="Today we moved to Mumbai.")],

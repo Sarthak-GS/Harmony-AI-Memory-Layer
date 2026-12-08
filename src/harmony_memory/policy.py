@@ -48,6 +48,7 @@ _FORGET_PATTERNS = (
 _INSPECT_PATTERNS = (
     re.compile(r"\bwhat\s+do\s+you\s+remember\s+(?:about\s+me)?\b", re.I),
     re.compile(r"\bwhat\s+do\s+you\s+know\s+about\s+me\b", re.I),
+    re.compile(r"\b(?:do\s+you\s+have\s+any|what)\s+(?:saved\s+)?(?:info|information|details|facts)\s+(?:of|about)\s+me\b", re.I),
     re.compile(r"\bwhat\s+memories\s+do\s+you\s+have\b", re.I),
     re.compile(r"\bshow\s+(?:me\s+)?my\s+memories\b", re.I),
     re.compile(r"\blist\s+(?:what\s+you\s+remember|my\s+memories)\b", re.I),
