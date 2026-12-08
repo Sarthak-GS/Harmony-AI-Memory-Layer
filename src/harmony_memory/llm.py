@@ -41,7 +41,7 @@ Rules:
 7. Updates & retractions: ONLY use action="update" (or "retract") when a new message directly changes, replaces, or retracts items in EXISTING_MEMORIES (listed with [id]) — including preferences like "stop explaining things like I'm 5, normal level is fine" replacing "simple words". Never mark a newly introduced independent fact (such as living in a new city or being retired when only formatting preferences exist) as "update" — use action="add" for those. When a preference/unit change supersedes multiple related entries in EXISTING_MEMORIES (e.g., switching running units from miles to kilometres when BOTH unit preference and weekly mileage in miles exist), emit an action="update" for EACH stale item, set updates_target_id to its exact [id], write the replacement cleanly in the new state/unit without repeating the retired unit/value, and keep still-true core context (e.g. "User has type 2 diabetes; off metformin onto a different medication").
    Examples: moved cities, changed shop hours, switched miles->kilometres, changed language Spanish<->English, stopped metformin timing, stopped ELI5 simple explanations, changed novel character Lucia peanut allergy->lactose intolerance.
 8. Pin formatting/assistant-style/unit/dietary/language preferences that apply broadly across conversations (pinned=true): e.g. concise answers, bullet points, miles/km, Spanish/English reply language, normal vs simple explanation level, vegetarian/vegan/no cilantro.
-9. Copy exact verbatim text from the user message into source_quote. Keep statements clear, atomic, and third-person ("User lives in Pune.").
+9. Copy exact verbatim text from a human USER: turn inside CONVERSATION into source_quote (never invent quotes from system headers or assistant turns). Keep statements clear, atomic, and third-person ("User lives in Pune.").
 10. NEVER drop a new fact just because other parts of the same sentence already exist in EXISTING_MEMORIES (check EVERY clause separately: location, job, preferences, plans). Always extract new residence moves/cities ("add" if no prior city exists, "update" if replacing a prior city), ignoring any stale assistant claims like "I don't have saved memories"."""
 
 
@@ -107,7 +107,7 @@ class LLMClient:
         self.settings = settings
         self._api_keys = [k.strip() for k in settings.chat_api_key.split(",") if k.strip()]
         self._key_idx = 0
-        self._daily_exhausted_idxs: set[int] = set()
+        self._cooldown_until: dict[int, float] = {}
         self._key_lock = threading.Lock()
         self._use_mock = settings.llm_provider == "mock" or not self._api_keys
         headers = {"Content-Type": "application/json"}
@@ -120,27 +120,36 @@ class LLMClient:
             timeout=settings.chat_timeout_s,
         )
 
-    def _current_key(self) -> tuple[int, str]:
+    def _pick_key(self, exclude: set[int]) -> tuple[int, str]:
+        """Pick an untried key, preferring keys not currently in cooldown (never permanently banned)."""
+        with self._key_lock:
+            n = len(self._api_keys)
+            if n == 0:
+                return 0, ""
+            order = [(self._key_idx + offset) % n for offset in range(n) if (self._key_idx + offset) % n not in exclude]
+            if not order:
+                idx = self._key_idx
+                return idx, self._api_keys[idx]
+            now = time.monotonic()
+            for idx in order:
+                if self._cooldown_until.get(idx, 0.0) <= now:
+                    self._key_idx = idx
+                    return idx, self._api_keys[idx]
+            # All untried keys are currently cooling down: try the one closest to expiry anyway.
+            idx = min(order, key=lambda i: self._cooldown_until.get(i, 0.0))
+            self._key_idx = idx
+            return idx, self._api_keys[idx]
+
+    def _mark_key_cooldown(self, key_idx: int, cooldown_s: float) -> None:
         with self._key_lock:
             if not self._api_keys:
-                return 0, ""
-            return self._key_idx, self._api_keys[self._key_idx]
+                return
+            self._cooldown_until[key_idx] = time.monotonic() + cooldown_s
+            self._key_idx = (key_idx + 1) % len(self._api_keys)
 
-    def _rotate_key(self, *, mark_daily_exhausted_idx: int | None = None) -> tuple[bool, bool]:
-        """Rotate to next non-daily-exhausted key. Returns (rotated, any_key_left)."""
+    def _clear_key_cooldown(self, key_idx: int) -> None:
         with self._key_lock:
-            if mark_daily_exhausted_idx is not None:
-                self._daily_exhausted_idxs.add(mark_daily_exhausted_idx)
-            n = len(self._api_keys)
-            if n == 0 or len(self._daily_exhausted_idxs) >= n:
-                return False, False
-            for offset in range(1, n + 1):
-                cand = (self._key_idx + offset) % n
-                if cand not in self._daily_exhausted_idxs:
-                    rotated = cand != self._key_idx
-                    self._key_idx = cand
-                    return rotated, True
-            return False, False
+            self._cooldown_until.pop(key_idx, None)
 
     def close(self) -> None:
         self._client.close()
@@ -154,8 +163,11 @@ class LLMClient:
     ) -> tuple[str, int, int]:
         last_err: Exception | None = None
         use_rf = response_format
-        max_attempts = max(4, len(self._api_keys) + 2)
-        rotated_on_429 = 0
+        n_keys = max(1, len(self._api_keys))
+        # Allow a full rotation across every configured key, plus up to 2 extra passes for transient RPM recovery.
+        max_attempts = n_keys * 2 + 2
+        tried_in_pass: set[int] = set()
+        saw_transient_429 = False
         for attempt in range(max_attempts):
             body: dict[str, Any] = {
                 "model": self.settings.chat_model,
@@ -169,7 +181,7 @@ class LLMClient:
             if self.settings.llm_provider == "groq" and "gpt-oss" in self.settings.chat_model:
                 body["reasoning_effort"] = "low"
 
-            key_idx, key = self._current_key()
+            key_idx, key = self._pick_key(tried_in_pass)
             req_headers = {"Authorization": f"Bearer {key}"} if key else {}
             try:
                 resp = self._client.post("/chat/completions", json=body, headers=req_headers)
@@ -179,20 +191,26 @@ class LLMClient:
                 continue
             if resp.status_code == 429:
                 is_daily = _is_daily_quota_error(resp.text)
-                rotated, any_left = self._rotate_key(
-                    mark_daily_exhausted_idx=key_idx if is_daily else None
-                )
-                if not any_left:
-                    raise RuntimeError(
-                        f"Daily free-tier quota exhausted for all {len(self._api_keys)} configured key(s) "
-                        f"on {self.settings.llm_provider}/{self.settings.chat_model}: {resp.text[:250]}"
-                    )
-                if is_daily or (rotated_on_429 < max(0, len(self._api_keys) - 1) and rotated):
-                    rotated_on_429 += 1
-                    time.sleep(0.2)
-                else:
-                    time.sleep(_parse_retry_wait_seconds(resp, attempt))
+                wait_s = _parse_retry_wait_seconds(resp, attempt)
+                # Never ban keys for the whole day: cap cooldowns so keys auto-recover on later requests.
+                self._mark_key_cooldown(key_idx, 60.0 if is_daily else min(30.0, wait_s))
+                tried_in_pass.add(key_idx)
+                if not is_daily:
+                    saw_transient_429 = True
                 last_err = RuntimeError(f"Rate-limited (429): {resp.text[:250]}")
+                if len(tried_in_pass) < n_keys:
+                    time.sleep(0.15)
+                    continue
+                if not saw_transient_429:
+                    raise RuntimeError(
+                        f"Rate-limited (429) across all {n_keys} configured key(s) on "
+                        f"{self.settings.llm_provider}/{self.settings.chat_model} "
+                        f"(60s cooldown active; keys will automatically retry on later turns, or switch --model/--provider): "
+                        f"{resp.text[:220]}"
+                    )
+                tried_in_pass.clear()
+                saw_transient_429 = False
+                time.sleep(min(20.0, wait_s))
                 continue
             if resp.status_code == 400 and use_rf and use_rf.get("type") == "json_schema":
                 # Some free/compat endpoints only support json_object instead of strict json_schema
@@ -205,6 +223,8 @@ class LLMClient:
                 continue
             if resp.status_code != 200:
                 raise RuntimeError(f"LLM HTTP {resp.status_code}: {resp.text[:350]}")
+
+            self._clear_key_cooldown(key_idx)
 
             data = resp.json()
             choice = (data.get("choices") or [{}])[0]
@@ -244,8 +264,6 @@ class LLMClient:
 
         schema = extraction_json_schema()
         user_msg = (
-            f"USER_ID: {user_id}\n"
-            f"CONVERSATION_ID: {conversation_id}\n\n"
             f"EXISTING_MEMORIES:\n{existing_block}\n\n"
             f"CONVERSATION:\n{convo_block}\n\n"
             "Return JSON matching schema:\n"
@@ -314,8 +332,10 @@ class LLMClient:
         try:
             reply, _, _ = self._chat_completion(messages=msgs, response_format=None, max_tokens=2048)
             return reply.strip()
-        except Exception:
-            return self._deterministic_reply(user_message, memories, forget_result)
+        except Exception as exc:
+            base = self._deterministic_reply(user_message, memories, forget_result)
+            err_hint = str(exc).split("\n", 1)[0][:120]
+            return f"{base}\n\n[Fallback reply — live LLM unavailable ({err_hint})]"
 
     def _deterministic_reply(
         self,

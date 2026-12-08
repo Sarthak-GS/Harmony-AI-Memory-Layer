@@ -47,6 +47,7 @@ _FORGET_PATTERNS = (
 
 _INSPECT_PATTERNS = (
     re.compile(r"\bwhat\s+do\s+you\s+remember\s+(?:about\s+me)?\b", re.I),
+    re.compile(r"\bwhat\s+do\s+you\s+know\s+about\s+me\b", re.I),
     re.compile(r"\bwhat\s+memories\s+do\s+you\s+have\b", re.I),
     re.compile(r"\bshow\s+(?:me\s+)?my\s+memories\b", re.I),
     re.compile(r"\blist\s+(?:what\s+you\s+remember|my\s+memories)\b", re.I),
@@ -225,6 +226,7 @@ def extract_in_chat_forget_query(
                 maxsplit=1,
                 flags=re.I,
             )[0].strip()
+            raw_target = re.sub(r"^(?:about|the\s+fact\s+that)\s+", "", raw_target, flags=re.I).strip()
             matched_target = raw_target
             break
 
@@ -233,6 +235,7 @@ def extract_in_chat_forget_query(
 
     vague = matched_target.lower() in {
         "that", "it", "this", "what i just said", "what i said", "everything", "that part",
+        "this chat", "everything i said", "all of that",
     }
     if not vague:
         return matched_target

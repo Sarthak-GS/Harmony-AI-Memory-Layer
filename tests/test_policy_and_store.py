@@ -25,6 +25,7 @@ from harmony_memory.models import (
     ExtractionBatchOutput,
     IngestConversationRequest,
 )
+from harmony_memory.policy import extract_in_chat_forget_query, is_inspect_memories_query
 
 
 def _mock_settings(tmpdir: str, policy: str = "consent") -> Settings:
@@ -253,18 +254,20 @@ class TestPolicyAndStore(unittest.TestCase):
             self.assertEqual(cfg_oa.llm_provider, "openai_compat")
 
             seen_auth: list[str] = []
+            fail_key2 = False
 
             def handler(request: httpx.Request) -> httpx.Response:
-                seen_auth.append(request.headers.get("authorization", ""))
+                auth = request.headers.get("authorization", "")
+                seen_auth.append(auth)
                 if len(seen_auth) == 1:
                     return httpx.Response(
                         429,
                         json={"error": "GenerateRequestsPerDayPerProjectPerModel-FreeTier exceeded"},
                     )
-                if request.url.path == "/fail_all":
+                if fail_key2 and auth == "Bearer valid-key-2":
                     return httpx.Response(
                         429,
-                        json={"error": "GenerateRequestsPerDayPerProjectPerModel-FreeTier exceeded"},
+                        json={"error": "Rate limit hit temporarily"},
                     )
                 return httpx.Response(
                     200,
@@ -278,12 +281,71 @@ class TestPolicyAndStore(unittest.TestCase):
                 out, _, _ = client._chat_completion(messages=[{"role": "user", "content": "hi"}])
                 self.assertEqual(out, "ok")
                 self.assertEqual(seen_auth, ["Bearer valid-key-1", "Bearer valid-key-2"])
-                # Subsequent calls keep using valid-key-2 without revisiting daily-exhausted valid-key-1.
+                # Subsequent calls keep using valid-key-2 while valid-key-1 is in temporary cooldown.
                 out2, _, _ = client._chat_completion(messages=[{"role": "user", "content": "hi2"}])
                 self.assertEqual(out2, "ok")
                 self.assertEqual(seen_auth[-1], "Bearer valid-key-2")
+                # Keys are NEVER permanently blacklisted: when valid-key-2 later 429s, valid-key-1 is retried & recovers!
+                fail_key2 = True
+                out3, _, _ = client._chat_completion(messages=[{"role": "user", "content": "hi3"}])
+                self.assertEqual(out3, "ok")
+                self.assertEqual(seen_auth[-1], "Bearer valid-key-1")
             finally:
                 client.close()
+
+    def test_prompt_omits_user_id_and_handles_vague_forget_and_inspect(self) -> None:
+        self.assertTrue(is_inspect_memories_query("What do you know about me?"))
+        q = extract_in_chat_forget_query(
+            "oh! Forget about that.",
+            recent_turns=[ConversationTurn(role="user", content="Today we moved to Mumbai.")],
+        )
+        self.assertIn("Mumbai", q or "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = _mock_settings(tmp)
+            cfg = replace(base, llm_provider="gemini", chat_api_key="test-key")
+            captured_prompts: list[str] = []
+
+            def handler(request: httpx.Request) -> httpx.Response:
+                payload = json.loads(request.content.decode("utf-8"))
+                captured_prompts.append(payload["messages"][-1]["content"])
+                return httpx.Response(
+                    200,
+                    json={"choices": [{"message": {"content": '{"do_not_save_chat":false,"forget_requests":[],"candidates":[]}'}, "finish_reason": "stop"}]},
+                )
+
+            client = LLMClient(cfg)
+            client._client.close()
+            client._client = httpx.Client(transport=httpx.MockTransport(handler), base_url="https://mock.local")
+            try:
+                client.extract_memories(
+                    user_id="demo_userh",
+                    conversation_id="conv_1",
+                    turns=[ConversationTurn(role="user", content="I live in Pune.")],
+                    existing_memories=[],
+                )
+                self.assertEqual(len(captured_prompts), 1)
+                self.assertNotIn("USER_ID", captured_prompts[0])
+                self.assertNotIn("demo_userh", captured_prompts[0])
+            finally:
+                client.close()
+
+            # Verify sync learning failure degrades cleanly without raising HTTP 500 from chat_turn
+            layer = MemoryLayer(_mock_settings(tmp + "_err"))
+            try:
+                with patch.object(layer.llm, "extract_memories", side_effect=RuntimeError("Rate-limited (429)")):
+                    res = layer.chat_turn(
+                        ChatTurnRequest(
+                            user_id="u_err",
+                            conversation_id="c_err",
+                            message="I live in Pune.",
+                            learn_sync=True,
+                        )
+                    )
+                self.assertIn("Rate-limited", res.learning_error or "")
+                self.assertTrue(bool(res.assistant_reply))
+            finally:
+                layer.close()
 
     def test_spurious_update_does_not_clobber_unrelated_or_same_batch_memory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

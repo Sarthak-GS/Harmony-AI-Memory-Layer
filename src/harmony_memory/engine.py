@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor, wait as wait_futures
+import logging
 import threading
 import time
 from typing import Sequence
@@ -59,7 +60,7 @@ class MemoryLayer:
 
     def schedule_ingest(self, req: IngestConversationRequest) -> Future[IngestSummary]:
         """Queue asynchronous extraction serialized per user_id."""
-        fut = self._executor.submit(self.ingest_conversation, req)
+        fut = self._executor.submit(self._run_ingest_background, req)
         with self._state_lock:
             self._pending.setdefault(req.user_id, set()).add(fut)
 
@@ -73,6 +74,13 @@ class MemoryLayer:
 
         fut.add_done_callback(_cleanup)
         return fut
+
+    def _run_ingest_background(self, req: IngestConversationRequest) -> IngestSummary:
+        try:
+            return self.ingest_conversation(req)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Async memory learning failed for user=%s: %s", req.user_id, exc)
+            return IngestSummary(conversation_id=req.conversation_id, user_id=req.user_id)
 
     def schedule_chat_learning(
         self,
@@ -542,18 +550,24 @@ class MemoryLayer:
         )
 
         learned_summary: IngestSummary | None = None
+        learning_error: str | None = None
         if req.learn_sync:
-            learned_summary = self.ingest_conversation(
-                IngestConversationRequest(
-                    conversation_id=req.conversation_id,
-                    user_id=req.user_id,
-                    started_at=req.started_at,
-                    messages=[
-                        ConversationTurn(role="user", content=req.message),
-                        ConversationTurn(role="assistant", content=reply),
-                    ],
+            try:
+                learned_summary = self.ingest_conversation(
+                    IngestConversationRequest(
+                        conversation_id=req.conversation_id,
+                        user_id=req.user_id,
+                        started_at=req.started_at,
+                        messages=[
+                            ConversationTurn(role="user", content=req.message),
+                            ConversationTurn(role="assistant", content=reply),
+                        ],
+                    )
                 )
-            )
+            except Exception as exc:
+                learning_error = str(exc)
+                self.store.save_message(user_id=req.user_id, conversation_id=req.conversation_id, role="user", content=req.message)
+                self.store.save_message(user_id=req.user_id, conversation_id=req.conversation_id, role="assistant", content=reply)
         else:
             self.store.save_message(user_id=req.user_id, conversation_id=req.conversation_id, role="user", content=req.message)
             self.store.save_message(user_id=req.user_id, conversation_id=req.conversation_id, role="assistant", content=reply)
@@ -568,4 +582,5 @@ class MemoryLayer:
             forgotten=forgotten,
             do_not_save_active=False,
             learned_sync=learned_summary,
+            learning_error=learning_error,
         )

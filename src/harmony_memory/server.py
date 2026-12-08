@@ -152,24 +152,34 @@ async function sendChat(e) {
   const conversation_id = document.getElementById('convId').value.trim() || 'conv_1';
   const learn_sync = document.getElementById('syncLearn').checked;
   appendMsg('user', message);
-  const res = await fetch('/chat', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({user_id, conversation_id, message, learn_sync})
-  });
-  const data = await res.json();
-  if (!res.ok) { appendMsg('assistant', 'Error: ' + JSON.stringify(data)); return; }
-  document.getElementById('latencyBadge').textContent = 'retrieval: ' + data.retrieval_ms + ' ms | turn: ' + data.total_ms + ' ms';
-  const used = (data.used_memories || []).length;
-  appendMsg(
-    'assistant',
-    data.assistant_reply,
-    'retrieval=' + data.retrieval_ms + 'ms | total=' + data.total_ms + 'ms | memories_used=' + used
-      + (data.learning_pending ? ' | learning in background...' : '')
-      + (data.do_not_save_active ? ' | OFF THE RECORD' : '')
-  );
-  await refreshMemories();
-  if (data.learning_pending) schedulePoll();
+  try {
+    const res = await fetch('/chat', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({user_id, conversation_id, message, learn_sync})
+    });
+    const rawText = await res.text();
+    let data = {};
+    try { data = JSON.parse(rawText); } catch { data = { error: rawText || ('HTTP ' + res.status) }; }
+    if (!res.ok) {
+      appendMsg('assistant', 'Error (' + res.status + '): ' + (data.detail || data.error || JSON.stringify(data)));
+      return;
+    }
+    document.getElementById('latencyBadge').textContent = 'retrieval: ' + data.retrieval_ms + ' ms | turn: ' + data.total_ms + ' ms';
+    const used = (data.used_memories || []).length;
+    appendMsg(
+      'assistant',
+      data.assistant_reply,
+      'retrieval=' + data.retrieval_ms + 'ms | total=' + data.total_ms + 'ms | memories_used=' + used
+        + (data.learning_pending ? ' | learning in background...' : '')
+        + (data.learning_error ? ' | memory sync paused: ' + data.learning_error.slice(0, 80) : '')
+        + (data.do_not_save_active ? ' | OFF THE RECORD' : '')
+    );
+    await refreshMemories();
+    if (data.learning_pending) schedulePoll();
+  } catch (err) {
+    appendMsg('assistant', 'Request failed: ' + (err && err.message ? err.message : String(err)));
+  }
 }
 function renderMemories(items) {
   const box = document.getElementById('memList');
@@ -284,7 +294,10 @@ def create_app(settings: Settings | None = None, *, layer: MemoryLayer | None = 
         except (ValueError, ValidationError) as exc:
             return JSONResponse({"error": "invalid_request", "detail": str(exc)}, status_code=422)
 
-        resp = await asyncio.to_thread(memory.chat_turn, req)
+        try:
+            resp = await asyncio.to_thread(memory.chat_turn, req)
+        except Exception as exc:
+            return JSONResponse({"error": "chat_failed", "detail": str(exc)}, status_code=500)
 
         # Schedule per-user serialized async learning after returning the reply when learn_sync=false.
         if not req.learn_sync:

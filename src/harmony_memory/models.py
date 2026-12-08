@@ -140,3 +140,4 @@ class ChatTurnResponse(BaseModel):
     do_not_save_active: bool = False
     learning_pending: bool = False
     learned_sync: IngestSummary | None = None
+    learning_error: str | None = None
