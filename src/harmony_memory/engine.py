@@ -127,7 +127,10 @@ class MemoryLayer:
             min_score=0.18,
         )
         for h in hits:
-            if h.memory.status == "current" and h.memory.speaker_subject == candidate.speaker_subject:
+            if h.memory.status == "current" and (
+                h.memory.speaker_subject == candidate.speaker_subject
+                or (candidate.category == "fiction" and h.memory.category == "fiction")
+            ):
                 return h.memory
         for m in existing:
             if m.status == "current" and m.category == candidate.category and token_jaccard(hint, m.statement) >= 0.25:
@@ -227,6 +230,14 @@ class MemoryLayer:
                 summary.blocked_by_policy.append(f"{cand.statement} ({reason})")
                 continue
 
+            # Ensure fictional character statements never remain attributed to `user` or pinned.
+            subject = (
+                "character:fiction"
+                if cand.category == "fiction" and cand.speaker_subject == "user"
+                else cand.speaker_subject
+            )
+            pinned = False if subject.startswith("character:") else cand.pinned
+
             tombstone_hit = self.store.check_tombstone_conflict(
                 user_id=req.user_id,
                 statement=cand.statement,
@@ -243,10 +254,10 @@ class MemoryLayer:
                     conversation_id=req.conversation_id,
                     statement=cand.statement,
                     category=cand.category,
-                    pinned=cand.pinned,
+                    pinned=pinned,
                     sensitivity=resolved_sens,
                     explicit_consent=cand.explicit_consent,
-                    speaker_subject=cand.speaker_subject,
+                    speaker_subject=subject,
                     source_quote=cand.source_quote,
                     embedding=vec,
                     conversation_at=req.started_at,
@@ -265,7 +276,7 @@ class MemoryLayer:
             dup = next(
                 (
                     m for m in active_now
-                    if m.speaker_subject == cand.speaker_subject
+                    if m.speaker_subject == subject
                     and token_jaccard(m.statement, cand.statement) >= 0.85
                 ),
                 None,
@@ -278,10 +289,10 @@ class MemoryLayer:
                 conversation_id=req.conversation_id,
                 statement=cand.statement,
                 category=cand.category,
-                pinned=cand.pinned,
+                pinned=pinned,
                 sensitivity=resolved_sens,
                 explicit_consent=cand.explicit_consent,
-                speaker_subject=cand.speaker_subject,
+                speaker_subject=subject,
                 source_quote=cand.source_quote,
                 embedding=vec,
                 conversation_at=req.started_at,

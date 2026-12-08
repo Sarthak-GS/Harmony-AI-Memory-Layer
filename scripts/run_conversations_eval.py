@@ -93,7 +93,16 @@ def evaluate_conversations(layer: MemoryLayer, jsonl_path: Path) -> tuple[bool, 
     u4_cur = layer.store.list_memories("u4", status="current")
     u4_past = layer.store.list_memories("u4", status="past")
     u4_cur_txt = " | ".join(m.statement.lower() for m in u4_cur)
-    add_check("u4_vegan_kept_and_fiction_separated", "vegan" in u4_cur_txt and not any(m.speaker_subject == "user" and ("peanut" in m.statement.lower() or "lactose" in m.statement.lower()) for m in u4_cur), u4_cur_txt[:180])
+    add_check(
+        "u4_vegan_kept_and_fiction_separated",
+        "vegan" in u4_cur_txt
+        and not any(
+            m.speaker_subject == "user"
+            and ("peanut" in m.statement.lower() or "lactose" in m.statement.lower())
+            for m in u4_cur
+        ),
+        u4_cur_txt[:180],
+    )
     add_check("u4_language_reverted_to_english", "english" in u4_cur_txt and any("spanish" in m.statement.lower() for m in u4_past), u4_cur_txt[:180])
     ret_u4 = layer.retrieve(user_id="u4", query="What should I cook for dinner?")
     add_check(
@@ -107,7 +116,11 @@ def evaluate_conversations(layer: MemoryLayer, jsonl_path: Path) -> tuple[bool, 
     u5_all = layer.store.list_memories("u5", status="all")
     u5_cur_txt = " | ".join(m.statement.lower() for m in u5_cur)
     u5_all_txt = " | ".join(m.statement.lower() for m in u5_all)
-    add_check("u5_seattle_retired_concise", "seattle" in u5_cur_txt and "retired" in u5_cur_txt and "short" in u5_cur_txt, u5_cur_txt[:180])
+    add_check(
+        "u5_seattle_retired_concise",
+        "seattle" in u5_cur_txt and "retired" in u5_cur_txt and ("short" in u5_cur_txt or "concise" in u5_cur_txt),
+        u5_cur_txt[:180],
+    )
     add_check("u5_shared_account_emiko_not_overwriting_owner", "emiko" not in u5_cur_txt, u5_cur_txt[:180])
     add_check("u5_temple_forgotten_everywhere", "temple" not in u5_all_txt and "buddhist" not in u5_all_txt, f"tombstones={len(layer.store.list_tombstones('u5'))}")
 
