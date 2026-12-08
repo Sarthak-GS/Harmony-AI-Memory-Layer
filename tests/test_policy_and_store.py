@@ -294,10 +294,10 @@ class TestPolicyAndStore(unittest.TestCase):
                 client.close()
 
             # Non-Gemini providers never split/rotate keys.
-            or_cfg = replace(base, llm_provider="openrouter", chat_api_key="or-single-key")
+            or_cfg = replace(cfg, llm_provider="openrouter", chat_api_key="or-k1,or-k2")
             or_client = LLMClient(or_cfg)
             try:
-                self.assertEqual(or_client._api_keys, ["or-single-key"])
+                self.assertEqual(or_client._api_keys, ["or-k1,or-k2"])
             finally:
                 or_client.close()
 
