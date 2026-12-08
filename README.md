@@ -32,36 +32,60 @@ ollama pull nomic-embed-text
 
 ### Step 2: Configure `.env` (API keys & providers)
 
-Run the helper (or copy `.env.example` to `.env`):
+Run the helper (or copy `.env.example` to `.env`). All providers accept multiple comma-separated keys for automatic `429` rotation:
 
 ```bash
 # Option A: OpenRouter (free tier, 50 requests/day per free key)
 python scripts/setup_local_env.py --provider openrouter --policy consent --openrouter-key "sk-or-..."
 
-# Option B: Groq (free tier, 1,000 req/day, slower 8,000 TPM rate limit)
+# Option B: Google Gemini via AI Studio OpenAI-compatible API (20 req/day per project/model; supports comma-separated keys)
+python scripts/setup_local_env.py --provider gemini --policy consent --gemini-key "AIza...,AIza..."
+
+# Option C: Groq (free tier, 1,000 req/day, slower 8,000 TPM rate limit)
 python scripts/setup_local_env.py --provider groq --policy consent --groq-key "gsk_..."
 
-# Option C: Offline deterministic mode (0 external chat API calls; uses local Ollama embeddings)
+# Option D: Offline deterministic mode (0 external chat API calls; uses local Ollama embeddings)
 python scripts/setup_local_env.py --provider mock --policy consent
 ```
 
-> **Note on OpenRouter & Groq free tiers:**
-> - **OpenRouter (`nvidia/nemotron-3.5-super-vl:free`):** Free accounts (`0` credits) allow **`50` `:free` requests/day**. Running the entire 30-conversation `data/conversations.jsonl` file with a live LLM consumes ~30 requests. If a free key runs low on daily quota, swap in another `OPENROUTER_API_KEY` in `.env`.
+Verify your active configuration + Ollama connectivity before launching:
+```bash
+conda activate projects_env
+harmony-memory check --provider gemini      # or openrouter / groq / mock
+```
+
+> **Notes on Free-Tier Providers & Models:**
+> - **Google Gemini (`gemini-2.5-flash-lite` default, `gemini-flash-lite-latest`, `gemini-2.5-flash`):** All three support strict `json_schema` extraction via Google's `/v1beta/openai` endpoint (`gemini-2.5-flash-lite` is fastest; `gemini-flash-lite-latest` is a separate daily quota pool; `gemini-2.5-flash` is slower due to thinking; avoid `gemini-flash-latest` which returned transient `503`). Free AI Studio tier allows `20` req/day per project per model (`10-15` RPM), so listing multiple project keys comma-separated in `GEMINI_API_KEY` automatically skips daily-exhausted keys and rotates across active ones.
+> - **OpenRouter (`nvidia/nemotron-3.5-super-vl:free`):** Free accounts (`0` credits) allow **`50` `:free` requests/day**. Running the entire 30-conversation `data/conversations.jsonl` file with a live LLM consumes ~30 requests. You can also list multiple comma-separated keys in `OPENROUTER_API_KEY`.
 > - **Groq (`openai/gpt-oss-120b`, alternative `qwen/qwen3.8-27b`):** Free tier allows `1,000` req/day, but `8,000` tokens/minute (our retry logic handles `429` waits automatically).
 > - **Local Ollama (`nomic-embed-text:latest`):** Unlimited and free for query/memory embeddings! Our client omits `"dimensions"` automatically so Ollama's `768`-dim model works without errors.
+> - **`.env` Precedence Note:** API keys (`GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`) in `.env` take priority over stale shell environment variables with the same name, while `--provider` / `HARMONY_LLM_PROVIDER` and `--model` / `HARMONY_CHAT_MODEL` override `.env` per command.
 
 ---
 
 ## Live Demo #1: Web Chat & Memory Inspector (Recommended for Review)
 
-Start the server:
+Start the server with your chosen provider (`--provider` and optional `--model` override `.env` cleanly):
 
 ```bash
 conda activate projects_env
-harmony-memory serve
+
+# Start Web UI with Google Gemini (default: gemini-2.5-flash-lite)
+harmony-memory serve --provider gemini
+# Or specify another Gemini model pool (separate daily quota):
+harmony-memory serve --provider gemini --model gemini-flash-lite-latest
+
+# Start Web UI with OpenRouter (default: nvidia/nemotron-3.5-super-vl:free)
+harmony-memory serve --provider openrouter
+
+# Start Web UI with Groq (default: openai/gpt-oss-120b)
+harmony-memory serve --provider groq
+
+# Start Web UI offline (deterministic extractor + local Ollama embeddings)
+harmony-memory serve --provider mock
 ```
 
-Then open **`http://127.0.0.1:8000`** in your browser. *(To demo across both your laptop and phone on the same Wi-Fi, start with `harmony-memory serve --host 0.0.0.0 --port 8000` and open `http://<your-laptop-LAN-IP>:8000` from your phone using the same **User** ID.)*
+Then open **`http://127.0.0.1:8000`** in your browser. *(To demo across both your laptop and phone on the same Wi-Fi, start with `harmony-memory serve --provider gemini --host 0.0.0.0 --port 8000` and open `http://<your-laptop-LAN-IP>:8000` from your phone using the same **User** ID.)*
 
 ### 5-Minute Walkthrough in the Web UI
 
@@ -100,9 +124,24 @@ Then open **`http://127.0.0.1:8000`** in your browser. *(To demo across both you
 
 ## Live Demo #2: Interactive Terminal Chat
 
+Pass `--provider` (and optional `--model`) to chat from your terminal with async memory learning and fast cross-session recall:
+
 ```bash
 conda activate projects_env
-harmony-memory chat --user demo_user
+
+# Terminal CLI with Google Gemini (default: gemini-2.5-flash-lite)
+harmony-memory chat --provider gemini --user demo_user
+# Or switch to alternate Gemini quota pool:
+harmony-memory chat --provider gemini --model gemini-flash-lite-latest --user demo_user
+
+# Terminal CLI with OpenRouter (default: nvidia/nemotron-3.5-super-vl:free)
+harmony-memory chat --provider openrouter --user demo_user
+
+# Terminal CLI with Groq (default: openai/gpt-oss-120b)
+harmony-memory chat --provider groq --user demo_user
+
+# Terminal CLI offline (deterministic extractor + local Ollama embeddings)
+harmony-memory chat --provider mock --user demo_user
 ```
 
 Inside chat:
@@ -134,15 +173,18 @@ python -m unittest tests/test_policy_and_store.py tests/test_conversations_e2e.p
 # Offline deterministic extractor + live Ollama embeddings (tests <300ms recall across all 6 users u1..u6):
 python scripts/run_conversations_eval.py --provider mock
 
-# Live LLM extraction across all 30 conversations (needs ~30 OpenRouter requests or Groq TPM patience):
+# Live LLM extraction across all 30 conversations:
+python scripts/run_conversations_eval.py --provider gemini
+python scripts/run_conversations_eval.py --provider gemini --model gemini-flash-lite-latest
 python scripts/run_conversations_eval.py --provider openrouter
-# OR
 python scripts/run_conversations_eval.py --provider groq
 ```
 
-### 3. Run live provider integration smoke test (Ollama + configured OpenRouter/Groq key)
+### 3. Run live provider integration smoke test (Ollama + chosen provider)
 ```bash
-python -m unittest tests/test_live_providers.py -v
+HARMONY_LLM_PROVIDER=gemini python -m unittest tests/test_live_providers.py -v
+HARMONY_LLM_PROVIDER=openrouter python -m unittest tests/test_live_providers.py -v
+HARMONY_LLM_PROVIDER=groq python -m unittest tests/test_live_providers.py -v
 ```
 
 ---
