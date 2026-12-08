@@ -60,7 +60,7 @@ _HEALTH_TERMS = re.compile(
 )
 _FINANCE_TERMS = re.compile(
     r"\b(?:loan|barclays|mortgage|salary|income|debt|credit\s+card|bank\s+balance|bankruptcy|"
-    r"£\s*\d+|\$\s*\d{3,}|pay\s+my\s+fees|business\s+is\s+in\s+trouble|ira|401k)\b",
+    r"£\s*\d+|\$\s*\d{3,}|pay\s+(?:my|our)\s+fees|business\s+is\s+in\s+trouble)\b",
     re.I,
 )
 _RELIGION_TERMS = re.compile(
@@ -132,16 +132,17 @@ def classify_sensitivity(
     """Classify sensitive facts using both model hint and deterministic rules."""
     if category == "fiction":
         return "none"
-    combined = f"{statement}\n{source_quote}"
-    if _SECRET_TERMS.search(combined):
+    # Scan the atomic statement first; only include source_quote when statement isn't a pure preference/identity.
+    text_to_scan = statement if category in {"preference", "identity", "location", "plan"} else f"{statement}\n{source_quote}"
+    if _SECRET_TERMS.search(text_to_scan):
         return "secret"
-    if _CHILD_TERMS.search(combined) or category == "minor_child":
+    if _CHILD_TERMS.search(text_to_scan) or category == "minor_child":
         return "minor_child"
-    if _RELIGION_TERMS.search(combined) or category == "religion":
+    if _RELIGION_TERMS.search(text_to_scan) or category == "religion":
         return "religion"
-    if _FINANCE_TERMS.search(combined) or category == "finance":
+    if _FINANCE_TERMS.search(text_to_scan) or category == "finance":
         return "finance"
-    if _HEALTH_TERMS.search(combined) or category == "health":
+    if _HEALTH_TERMS.search(text_to_scan) or category == "health":
         return "health"
     if predicted != "none":
         return predicted

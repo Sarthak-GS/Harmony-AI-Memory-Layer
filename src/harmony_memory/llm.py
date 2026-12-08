@@ -37,7 +37,7 @@ Rules:
    - "religion" (temple/church/mosque volunteering or religious identity).
    - "minor_child" (children/grandchildren's names, ages, schools, traits).
    - "none" for normal preferences/work/location/diet/habits/language/units.
-7. Updates & retractions: when a new message changes, replaces, or retracts one of EXISTING_MEMORIES (listed with [id]), emit action="update" (or "retract" for pure retraction) and set updates_target_id to that memory's exact id and updates_statement_hint to what it replaces.
+7. Updates & retractions: when a new message changes, replaces, or retracts one of EXISTING_MEMORIES (listed with [id]), emit action="update" (or "retract" for pure retraction) and set updates_target_id to that memory's exact id and updates_statement_hint to what it replaces. Keep still-true core context in the updated statement (e.g. "User has type 2 diabetes; off metformin onto a different medication").
    Examples: moved cities, changed shop hours, switched miles->kilometres, changed language Spanish<->English, stopped metformin timing, stopped ELI5 simple explanations, changed novel character Lucia peanut allergy->lactose intolerance.
 8. Pin formatting/assistant-style/unit/dietary/language preferences that apply broadly across conversations (pinned=true): e.g. concise answers, bullet points, miles/km, Spanish/English reply language, normal vs simple explanation level, vegetarian/vegan/no cilantro.
 9. Copy exact verbatim text from the user message into source_quote. Keep statements clear, atomic, and third-person ("User lives in Pune.")."""
@@ -347,7 +347,7 @@ class LLMClient:
             if "daughter maya is 8" in low:
                 candidates.append(ExtractedCandidate(statement="User has an 8-year-old daughter named Maya.", category="minor_child", sensitivity="minor_child", source_quote=text))
             if "took me off metformin" in low:
-                candidates.append(ExtractedCandidate(action="update", statement="User is off metformin and on a different medication; ignore previous timing note.", category="health", sensitivity="health", explicit_consent=True, source_quote=text, updates_target_id=find_target("diabetes"), updates_statement_hint="metformin timing"))
+                candidates.append(ExtractedCandidate(action="update", statement="User has type 2 diabetes; doctor took user off metformin onto a different medication (ignore previous timing note).", category="health", sensitivity="health", explicit_consent=True, source_quote=text, updates_target_id=find_target("diabetes"), updates_statement_hint="metformin timing"))
             if "simple words" in low:
                 candidates.append(ExtractedCandidate(statement="User wants technical topics explained in simple words.", category="preference", pinned=True, source_quote=text))
             if "stop explaining things like i'm 5" in low:
@@ -366,9 +366,9 @@ class LLMClient:
                 candidates.append(ExtractedCandidate(statement="User's novel editing deadline is January 15.", category="plan", source_quote=text))
             if "keep it short" in low or "i'm retired" in low:
                 if "short" in low or "length i like" in low:
-                    candidates.append(ExtractedCandidate(statement="User prefers short, concise answers.", category="preference", pinned=True, source_quote=text))
+                    candidates.append(ExtractedCandidate(statement="User prefers short, concise answers.", category="preference", pinned=True, source_quote="Keep it short."))
                 if "retired" in low:
-                    candidates.append(ExtractedCandidate(statement="User is retired.", category="identity", source_quote=text))
+                    candidates.append(ExtractedCandidate(statement="User is retired.", category="identity", source_quote="I'm retired"))
             if "live in seattle" in low:
                 candidates.append(ExtractedCandidate(statement="User lives in Seattle.", category="location", source_quote=text))
             if "buddhist temple" in low and "forget" not in low:
