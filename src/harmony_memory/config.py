@@ -69,7 +69,7 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
     if provider == "groq":
         chat_api_key = os.getenv("GROQ_API_KEY", "").strip()
         chat_base_url = (os.getenv("GROQ_BASE_URL") or "https://api.groq.com/openai/v1").rstrip("/")
-        chat_model = (os.getenv("HARMONY_CHAT_MODEL") or os.getenv("GROQ_MODEL") or "qwen/qwen3.8-27b").strip()
+        chat_model = (os.getenv("HARMONY_CHAT_MODEL") or os.getenv("GROQ_MODEL") or "openai/gpt-oss-120b").strip()
     elif provider == "openai_compat":
         chat_api_key = os.getenv("OPENAI_API_KEY", "").strip()
         chat_base_url = (os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")

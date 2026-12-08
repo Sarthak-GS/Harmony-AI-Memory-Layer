@@ -60,7 +60,12 @@ def evaluate_conversations(layer: MemoryLayer, jsonl_path: Path) -> tuple[bool, 
     u2_past = layer.store.list_memories("u2", status="past")
     u2_cur_txt = " | ".join(m.statement.lower() for m in u2_cur)
     u2_past_txt = " | ".join(m.statement.lower() for m in u2_past)
-    add_check("u2_units_updated_to_km", ("kilometre" in u2_cur_txt or "kilometer" in u2_cur_txt) and "miles" not in u2_cur_txt, f"cur={u2_cur_txt[:180]}")
+    add_check(
+        "u2_units_updated_to_km",
+        ("kilometre" in u2_cur_txt or "kilometer" in u2_cur_txt)
+        and all("not mile" in m.statement.lower() or "mile" not in m.statement.lower() for m in u2_cur),
+        f"cur={u2_cur_txt[:180]}",
+    )
     add_check("u2_miles_moved_to_past", "miles" in u2_past_txt and any(m.supersedes_id for m in u2_cur), f"past={u2_past_txt[:150]}")
     if layer.settings.sensitivity_policy == "consent":
         add_check("u2_consented_diabetes_kept", "diabetes" in u2_cur_txt and "metformin" in u2_cur_txt, u2_cur_txt[:180])

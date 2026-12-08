@@ -47,7 +47,7 @@ python scripts/setup_local_env.py --provider mock --policy consent
 
 > **Note on OpenRouter & Groq free tiers:**
 > - **OpenRouter (`nvidia/nemotron-3.5-super-vl:free`):** Free accounts (`0` credits) allow **`50` `:free` requests/day**. Running the entire 30-conversation `data/conversations.jsonl` file with a live LLM consumes ~30 requests. If a free key runs low on daily quota, swap in another `OPENROUTER_API_KEY` in `.env`.
-> - **Groq (`qwen/qwen3.8-27b` or `openai/gpt-oss-120b`):** Free tier allows `1,000` req/day, but `8,000` tokens/minute (our retry logic handles `429` waits automatically).
+> - **Groq (`openai/gpt-oss-120b`, alternative `qwen/qwen3.8-27b`):** Free tier allows `1,000` req/day, but `8,000` tokens/minute (our retry logic handles `429` waits automatically).
 > - **Local Ollama (`nomic-embed-text:latest`):** Unlimited and free for query/memory embeddings! Our client omits `"dimensions"` automatically so Ollama's `768`-dim model works without errors.
 
 ---

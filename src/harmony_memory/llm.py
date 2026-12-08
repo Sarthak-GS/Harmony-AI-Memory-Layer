@@ -40,7 +40,8 @@ Rules:
 7. Updates & retractions: when a new message changes, replaces, or retracts one of EXISTING_MEMORIES (listed with [id]), emit action="update" (or "retract" for pure retraction) and set updates_target_id to that memory's exact id and updates_statement_hint to what it replaces. Keep still-true core context in the updated statement (e.g. "User has type 2 diabetes; off metformin onto a different medication").
    Examples: moved cities, changed shop hours, switched miles->kilometres, changed language Spanish<->English, stopped metformin timing, stopped ELI5 simple explanations, changed novel character Lucia peanut allergy->lactose intolerance.
 8. Pin formatting/assistant-style/unit/dietary/language preferences that apply broadly across conversations (pinned=true): e.g. concise answers, bullet points, miles/km, Spanish/English reply language, normal vs simple explanation level, vegetarian/vegan/no cilantro.
-9. Copy exact verbatim text from the user message into source_quote. Keep statements clear, atomic, and third-person ("User lives in Pune.")."""
+9. Copy exact verbatim text from the user message into source_quote. Keep statements clear, atomic, and third-person ("User lives in Pune.").
+10. NEVER drop a new fact just because other parts of the same sentence already exist in EXISTING_MEMORIES (check EVERY clause separately: location, job, preferences, plans). Always extract new residence moves/cities ("add" if no prior city exists, "update" if replacing a prior city), ignoring any stale assistant claims like "I don't have saved memories"."""
 
 
 def _strip_json_fences(raw: str) -> str:
@@ -121,7 +122,7 @@ class LLMClient:
                 "model": self.settings.chat_model,
                 "messages": messages,
                 "stream": False,
-                "temperature": 0.1,
+                "temperature": 0.0,
                 "max_tokens": max_tokens,
             }
             if use_rf is not None:
@@ -129,7 +130,12 @@ class LLMClient:
             if self.settings.llm_provider == "groq" and "gpt-oss" in self.settings.chat_model:
                 body["reasoning_effort"] = "low"
 
-            resp = self._client.post("/chat/completions", json=body)
+            try:
+                resp = self._client.post("/chat/completions", json=body)
+            except httpx.TransportError as exc:
+                time.sleep(1.5 * (attempt + 1))
+                last_err = exc
+                continue
             if resp.status_code == 429:
                 time.sleep(_parse_retry_wait_seconds(resp, attempt))
                 last_err = RuntimeError(f"Rate-limited (429): {resp.text[:250]}")
