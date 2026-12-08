@@ -44,7 +44,10 @@ python scripts/setup_local_env.py --provider gemini --policy consent --gemini-ke
 # Option C: Groq (free tier, 1,000 req/day, slower 8,000 TPM rate limit)
 python scripts/setup_local_env.py --provider groq --policy consent --groq-key "gsk_..."
 
-# Option D: Offline deterministic mode (0 external chat API calls; uses local Ollama embeddings)
+# Option D: OpenAI (gpt-4o-mini default; also auto-detected whenever OPENAI_API_KEY is exported)
+python scripts/setup_local_env.py --provider openai --policy consent --openai-key "sk-..."
+
+# Option E: Offline deterministic mode (0 external chat API calls; uses local Ollama embeddings)
 python scripts/setup_local_env.py --provider mock --policy consent
 ```
 
@@ -59,7 +62,8 @@ harmony-memory check --provider gemini      # or openrouter / groq / mock
 > - **OpenRouter (`nvidia/nemotron-3.5-super-vl:free`):** Free accounts (`0` credits) allow **`50` `:free` requests/day**. Running the entire 30-conversation `data/conversations.jsonl` file with a live LLM consumes ~30 requests.
 > - **Groq (`openai/gpt-oss-120b`, alternative `qwen/qwen3.8-27b`):** Free tier allows `1,000` req/day, but `8,000` tokens/minute (our retry logic handles `429` waits automatically).
 > - **Local Ollama (`nomic-embed-text:latest`):** Unlimited and free for query/memory embeddings! Our client omits `"dimensions"` automatically so Ollama's `768`-dim model works without errors.
-> - **`.env` Precedence Note:** API keys (`GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`) in `.env` take priority over stale shell environment variables with the same name, while `--provider` / `HARMONY_LLM_PROVIDER` and `--model` / `HARMONY_CHAT_MODEL` override `.env` per command.
+> - **OpenAI (`OPENAI_API_KEY`, default `gpt-4o-mini`):** Works automatically even with no `.env` file when `OPENAI_API_KEY=sk-...` is set (or `--provider openai` / `HARMONY_LLM_PROVIDER=openai`). Missing API keys for non-`mock` providers fail immediately with **`API key required`** instead of silently falling back to mock.
+> - **`.env` Precedence Note:** API keys (`GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY`) in `.env` take priority over stale shell environment variables with the same name, while `--provider` / `HARMONY_LLM_PROVIDER` and `--model` / `HARMONY_CHAT_MODEL` override `.env` per command.
 
 ---
 
@@ -80,6 +84,9 @@ harmony-memory serve --provider openrouter
 
 # Start Web UI with Groq (default: openai/gpt-oss-120b)
 harmony-memory serve --provider groq
+
+# Start Web UI with OpenAI (default: gpt-4o-mini; works with OPENAI_API_KEY exported directly)
+harmony-memory serve --provider openai
 
 # Start Web UI offline (deterministic extractor + local Ollama embeddings)
 harmony-memory serve --provider mock
@@ -140,6 +147,9 @@ harmony-memory chat --provider openrouter --user demo_user
 # Terminal CLI with Groq (default: openai/gpt-oss-120b)
 harmony-memory chat --provider groq --user demo_user
 
+# Terminal CLI with OpenAI (default: gpt-4o-mini)
+harmony-memory chat --provider openai --user demo_user
+
 # Terminal CLI offline (deterministic extractor + local Ollama embeddings)
 harmony-memory chat --provider mock --user demo_user
 ```
@@ -178,6 +188,7 @@ python scripts/run_conversations_eval.py --provider gemini
 python scripts/run_conversations_eval.py --provider gemini --model gemini-flash-lite-latest
 python scripts/run_conversations_eval.py --provider openrouter
 python scripts/run_conversations_eval.py --provider groq
+python scripts/run_conversations_eval.py --provider openai
 ```
 
 ### 3. Run live provider integration smoke test (Ollama + chosen provider)
@@ -185,6 +196,7 @@ python scripts/run_conversations_eval.py --provider groq
 HARMONY_LLM_PROVIDER=gemini python -m unittest tests/test_live_providers.py -v
 HARMONY_LLM_PROVIDER=openrouter python -m unittest tests/test_live_providers.py -v
 HARMONY_LLM_PROVIDER=groq python -m unittest tests/test_live_providers.py -v
+OPENAI_API_KEY=sk-... python -m unittest tests/test_live_providers.py -v
 ```
 
 ---
@@ -220,4 +232,4 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for detailed stakeholder tradeoffs, laten
 
 1. This repository preserves full un-squashed Git history (`git log --oneline`).
 2. Never commit `.env` or local `.db` files (`.gitignore` excludes them).
-3. Before sharing your private Git repo, place the unedited coding-agent session logs inside a `sessions/` folder (with any API keys/passwords stripped). On this machine, Antigravity session transcripts are stored under `~/.gemini/antigravity/` and `~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/`.
+3. Complete, unedited coding-agent session log(s) are included under `sessions/` (with all API keys/secrets redacted cleanly).

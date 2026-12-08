@@ -401,6 +401,51 @@ class TestPolicyAndStore(unittest.TestCase):
             finally:
                 layer.close()
 
+    def test_missing_api_key_raises_instead_of_mock_fallback_and_openai_autodetect(self) -> None:
+        from harmony_memory import cli as harmony_cli
+
+        with tempfile.TemporaryDirectory() as tmp:
+            missing_env = Path(tmp) / "empty.env"
+            missing_env.write_text("# No API keys\n", encoding="utf-8")
+            for prov in ("openrouter", "gemini", "groq", "openai_compat", "openai"):
+                with patch.dict(os.environ, {"HARMONY_LLM_PROVIDER": prov}, clear=True):
+                    cfg = replace(load_settings(env_file=missing_env), db_path=Path(tmp) / f"{prov}.db")
+                    with self.assertRaises(RuntimeError) as ctx:
+                        MemoryLayer(cfg)
+                    self.assertIn("API key required", str(ctx.exception))
+
+            # Verify CLI `check` returns non-zero without crashing when key is missing.
+            with patch.dict(os.environ, {"HARMONY_LLM_PROVIDER": "openai", "HARMONY_DB_PATH": str(Path(tmp) / "c.db")}, clear=True):
+                rc = harmony_cli.main(["check", "--provider", "openai"])
+                self.assertEqual(rc, 1)
+
+            # Verify OpenAI env auto-detection (no HARMONY_LLM_PROVIDER set, as an evaluator would run)
+            with patch.dict(os.environ, {"OPENAI_API_KEY": "sk-proj-test", "OPENAI_MODEL": "gpt-4.1-mini"}, clear=True):
+                oa_cfg = load_settings(env_file=missing_env)
+            self.assertEqual(oa_cfg.llm_provider, "openai_compat")
+            self.assertEqual(oa_cfg.chat_api_key, "sk-proj-test")
+            self.assertEqual(oa_cfg.chat_base_url, "https://api.openai.com/v1")
+            self.assertEqual(oa_cfg.chat_model, "gpt-4.1-mini")
+
+            # Verify live reply raises upstream error cleanly instead of falling back to mock prose
+            bad_client = LLMClient(replace(oa_cfg, chat_model="gpt-4o-mini"))
+            bad_client._client.close()
+            bad_client._client = httpx.Client(
+                transport=httpx.MockTransport(lambda _req: httpx.Response(401, json={"error": "invalid api key"})),
+                base_url="https://mock.local",
+            )
+            try:
+                with self.assertRaises(RuntimeError):
+                    bad_client.generate_assistant_reply(
+                        user_message="Hi",
+                        memories=[],
+                        recent_turns=[],
+                        do_not_save=False,
+                        forget_result=None,
+                    )
+            finally:
+                bad_client.close()
+
 
 if __name__ == "__main__":
     unittest.main()

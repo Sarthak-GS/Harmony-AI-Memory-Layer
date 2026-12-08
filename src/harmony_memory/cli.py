@@ -15,15 +15,18 @@ from rich.table import Table
 import uvicorn
 
 from harmony_memory.config import load_settings
+from harmony_memory.embeddings import EmbeddingClient
 from harmony_memory.engine import MemoryLayer
 from harmony_memory.models import ChatTurnRequest, IngestConversationRequest
+from harmony_memory.store import MemoryStore
 
 console = Console()
 
 
 def _load_cli_settings(args: argparse.Namespace):
     if getattr(args, "provider", None):
-        os.environ["HARMONY_LLM_PROVIDER"] = args.provider
+        prov = "openai_compat" if args.provider == "openai" else args.provider
+        os.environ["HARMONY_LLM_PROVIDER"] = prov
     if getattr(args, "model", None):
         os.environ["HARMONY_CHAT_MODEL"] = args.model
     return load_settings()
@@ -31,6 +34,12 @@ def _load_cli_settings(args: argparse.Namespace):
 
 def _cmd_serve(args: argparse.Namespace) -> int:
     settings = _load_cli_settings(args)
+    if settings.llm_provider != "mock" and not settings.chat_api_key.strip():
+        console.print(
+            f"[bold red]Error:[/bold red] API key required for provider '{settings.llm_provider}'. "
+            "Set the key in .env / environment or pass --provider mock."
+        )
+        return 1
     host = args.host or settings.host
     port = args.port or settings.port
     console.print(
@@ -46,25 +55,30 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     )
     from harmony_memory.server import create_app
 
-    app = create_app(settings)
+    try:
+        app = create_app(settings)
+    except RuntimeError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        return 1
     uvicorn.run(app, host=host, port=port, log_level="info")
     return 0
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
     settings = _load_cli_settings(args)
-    layer = MemoryLayer(settings)
+    embedder = EmbeddingClient(settings)
+    store = MemoryStore(settings.db_path)
     try:
-        emb = layer.embedder.probe()
+        emb = embedder.probe()
         table = Table(title="Harmony Memory Environment Check")
         table.add_column("Component")
         table.add_column("Status")
         table.add_column("Details")
 
-        key_ok = settings.llm_provider == "mock" or bool(settings.chat_api_key)
+        key_ok = settings.llm_provider == "mock" or bool(settings.chat_api_key.strip())
         table.add_row(
             "Chat LLM",
-            "[green]CONFIGURED[/green]" if key_ok else "[red]MISSING KEY[/red]",
+            "[green]CONFIGURED[/green]" if key_ok else "[red]MISSING KEY (API key required)[/red]",
             f"provider={settings.llm_provider}, model={settings.chat_model}, base={settings.chat_base_url}",
         )
         table.add_row(
@@ -80,12 +94,17 @@ def _cmd_check(args: argparse.Namespace) -> int:
         console.print(table)
         return 0 if (key_ok and emb.get("ok")) else 1
     finally:
-        layer.close()
+        embedder.close()
+        store.close()
 
 
 def _cmd_chat(args: argparse.Namespace) -> int:
     settings = _load_cli_settings(args)
-    layer = MemoryLayer(settings)
+    try:
+        layer = MemoryLayer(settings)
+    except RuntimeError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        return 1
     user_id = args.user
     conv_id = args.conversation or f"cli_{uuid.uuid4().hex[:8]}"
     console.print(
@@ -130,7 +149,11 @@ def _cmd_chat(args: argparse.Namespace) -> int:
                 message=text,
                 learn_sync=False,
             )
-            resp = layer.chat_turn(chat_req)
+            try:
+                resp = layer.chat_turn(chat_req)
+            except Exception as exc:
+                console.print(f"[bold red]Error:[/bold red] {exc}")
+                continue
             fut = layer.schedule_chat_learning(chat_req, resp)
             if fut is not None:
                 resp.learning_pending = True
@@ -148,10 +171,10 @@ def _cmd_chat(args: argparse.Namespace) -> int:
 
 
 def _cmd_memories(args: argparse.Namespace) -> int:
-    settings = load_settings()
-    layer = MemoryLayer(settings)
+    settings = _load_cli_settings(args)
+    store = MemoryStore(settings.db_path)
     try:
-        items = layer.store.list_memories(args.user, status=args.status)
+        items = store.list_memories(args.user, status=args.status)
         if args.json:
             print(json.dumps([m.model_dump(mode="json") for m in items], indent=2))
             return 0
@@ -166,27 +189,37 @@ def _cmd_memories(args: argparse.Namespace) -> int:
         console.print(table)
         return 0
     finally:
-        layer.close()
+        store.close()
 
 
 def _cmd_forget(args: argparse.Namespace) -> int:
-    settings = load_settings()
-    layer = MemoryLayer(settings)
+    settings = _load_cli_settings(args)
+    store = MemoryStore(settings.db_path)
+    embedder = EmbeddingClient(settings)
     try:
-        res = layer.forget(
+        q_vec = None
+        if (args.query or "").strip():
+            q_vec, _ = embedder.embed_query_fast(args.query, budget_ms=100)
+        res = store.forget_by_ids_or_query(
             user_id=args.user,
             query=args.query or "",
             memory_ids=args.id or (),
+            query_embedding=q_vec,
         )
         print(json.dumps(res.model_dump(mode="json"), indent=2))
         return 0
     finally:
-        layer.close()
+        embedder.close()
+        store.close()
 
 
 def _cmd_ingest_jsonl(args: argparse.Namespace) -> int:
     settings = _load_cli_settings(args)
-    layer = MemoryLayer(settings)
+    try:
+        layer = MemoryLayer(settings)
+    except RuntimeError as exc:
+        console.print(f"[bold red]Error:[/bold red] {exc}")
+        return 1
     path = Path(args.file)
     try:
         lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -209,7 +242,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="harmony-memory", description="Harmony Memory Layer CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    provider_choices = ["openrouter", "gemini", "groq", "openai_compat", "mock"]
+    provider_choices = ["openrouter", "gemini", "groq", "openai", "openai_compat", "mock"]
 
     p_serve = sub.add_parser("serve", help="Run the HTTP API and Web Chat Demo UI")
     p_serve.add_argument("--host", default=None)

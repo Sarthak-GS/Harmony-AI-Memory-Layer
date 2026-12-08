@@ -171,7 +171,7 @@ def evaluate_conversations(layer: MemoryLayer, jsonl_path: Path) -> tuple[bool, 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Evaluate Harmony Memory on data/conversations.jsonl")
-    parser.add_argument("--provider", choices=["openrouter", "gemini", "groq", "mock"], default=None)
+    parser.add_argument("--provider", choices=["openrouter", "gemini", "groq", "openai", "openai_compat", "mock"], default=None)
     parser.add_argument("--model", default=None, help="Override HARMONY_CHAT_MODEL")
     parser.add_argument("--policy", choices=["consent", "strict", "permissive"], default=None)
     parser.add_argument("--file", type=Path, default=ROOT / "data" / "conversations.jsonl")
@@ -180,7 +180,7 @@ def main() -> int:
 
     import os
     if args.provider:
-        os.environ["HARMONY_LLM_PROVIDER"] = args.provider
+        os.environ["HARMONY_LLM_PROVIDER"] = "openai_compat" if args.provider == "openai" else args.provider
     if args.model:
         os.environ["HARMONY_CHAT_MODEL"] = args.model
     if args.policy:
@@ -193,7 +193,11 @@ def main() -> int:
         cfg = replace(settings, db_path=Path(tmpdir) / "eval.db")
 
         print(f"Running evaluation: provider={cfg.llm_provider} model={cfg.chat_model} policy={cfg.sensitivity_policy} embeddings={cfg.enable_embeddings}")
-        layer = MemoryLayer(cfg)
+        try:
+            layer = MemoryLayer(cfg)
+        except RuntimeError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
         try:
             ok, checks = evaluate_conversations(layer, args.file)
             print("\n=== Evaluation Checks ===")

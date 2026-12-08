@@ -76,6 +76,8 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
         return (os.getenv(key) or file_env.get(key) or "").strip()
 
     raw_env_provider = get_setting("HARMONY_LLM_PROVIDER").lower()
+    if raw_env_provider == "openai":
+        raw_env_provider = "openai_compat"
     if raw_env_provider in {"openrouter", "groq", "gemini", "openai_compat", "mock"}:
         provider_raw = raw_env_provider
     elif get_setting("OPENROUTER_API_KEY", prefer_env_file=True):
@@ -104,7 +106,7 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
     elif provider == "openai_compat":
         chat_api_key = get_setting("OPENAI_API_KEY", prefer_env_file=True)
         chat_base_url = (get_setting("OPENAI_BASE_URL", prefer_env_file=True) or "https://api.openai.com/v1").rstrip("/")
-        chat_model = get_setting("HARMONY_CHAT_MODEL") or "gpt-4o-mini"
+        chat_model = get_setting("HARMONY_CHAT_MODEL") or get_setting("OPENAI_MODEL", prefer_env_file=True) or "gpt-4o-mini"
     elif provider == "mock":
         chat_api_key = "mock"
         chat_base_url = "mock://local"

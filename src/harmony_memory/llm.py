@@ -122,7 +122,18 @@ class LLMClient:
         self._cooldown_until: dict[tuple[int, str], float] = {}
         self._model_cooldown_until: dict[str, float] = {}
         self._key_lock = threading.Lock()
-        self._use_mock = settings.llm_provider == "mock" or not self._api_keys
+        self._use_mock = settings.llm_provider == "mock"
+        if not self._use_mock and not self._api_keys:
+            key_var = {
+                "gemini": "GEMINI_API_KEY",
+                "groq": "GROQ_API_KEY",
+                "openai_compat": "OPENAI_API_KEY",
+            }.get(settings.llm_provider, "OPENROUTER_API_KEY")
+            raise RuntimeError(
+                f"API key required for provider '{settings.llm_provider}'. "
+                f"Set {key_var} (or OPENAI_API_KEY / OPENROUTER_API_KEY / GEMINI_API_KEY / GROQ_API_KEY), "
+                "or pass --provider mock for offline deterministic mode."
+            )
         headers = {"Content-Type": "application/json"}
         if settings.llm_provider == "openrouter":
             headers["HTTP-Referer"] = "https://github.com/harmony-memory/local"
@@ -399,13 +410,8 @@ class LLMClient:
             msgs.append({"role": rt["role"], "content": rt["content"]})
         msgs.append({"role": "user", "content": user_message})
 
-        try:
-            reply, _, _ = self._chat_completion(messages=msgs, response_format=None, max_tokens=2048)
-            return reply.strip()
-        except Exception as exc:
-            base = self._deterministic_reply(user_message, memories, forget_result)
-            err_hint = str(exc).split("\n", 1)[0][:120]
-            return f"{base}\n\n[Fallback reply — live LLM unavailable ({err_hint})]"
+        reply, _, _ = self._chat_completion(messages=msgs, response_format=None, max_tokens=2048)
+        return reply.strip()
 
     def _deterministic_reply(
         self,
