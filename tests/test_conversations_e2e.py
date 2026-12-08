@@ -178,6 +178,7 @@ class TestConversationsAndAPI(unittest.TestCase):
             try:
                 with TestClient(app) as client:
                     home = client.get("/")
+                    self.assertIn('id="syncLearn" type="checkbox" checked', home.text)
                     self.assertIn("Sync learn", home.text)
                     self.assertIn("schedulePoll", home.text)
 

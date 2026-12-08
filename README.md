@@ -151,7 +151,7 @@ Then open **`http://127.0.0.1:8000`** in your browser. *(To demo across both you
 1. **Learn facts (Conversation 1):**
    Send:
    > `I'm vegetarian, hate cilantro, and I live in Delhi. Keep running plans in miles.`
-   Look at the **Stored Memories** panel on the right — memory extraction runs asynchronously in the background by default (`Sync learn` unchecked) so your chat reply returns without waiting on extraction, and the sidebar auto-refreshes (`syncing memory...`) once extraction finishes!
+   * **How `Sync learn` works:** In the top toolbar, **`Sync learn` is ticked (checked) by default** so memory extraction finishes and updates the **Stored Memories** panel immediately alongside the reply (`learn_sync: true`). **Uncheck `Sync learn`** if you want faster replies without waiting on extraction — memory extraction will run asynchronously in the background (`learn_sync: false`), and the sidebar auto-refreshes (`syncing memory...`) once extraction finishes!
 
 2. **Use in a brand-new conversation:**
    Click **`New Chat`** (Notice the Conversation ID changes while the **User** ID stays the same!).

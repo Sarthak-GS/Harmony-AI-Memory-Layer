@@ -79,8 +79,8 @@ _UI_HTML = """<!doctype html>
           <option value="past">Past only</option>
         </select>
       </label>
-      <label title="Unchecked: replies immediately while memory extraction runs asynchronously in the background">
-        <input id="syncLearn" type="checkbox" /> Sync learn
+      <label title="Checked (default): saves and displays extracted memories synchronously with the reply. Uncheck to run learning asynchronously in the background.">
+        <input id="syncLearn" type="checkbox" checked /> Sync learn
       </label>
     </div>
   </header>
