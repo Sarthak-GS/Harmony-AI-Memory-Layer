@@ -1,0 +1,22 @@
+# Secrets & local runtime state (NEVER commit API keys or local DBs)
+.env
+.env.*
+!.env.example
+data/*.db
+data/*.db-wal
+data/*.db-shm
+*.sqlite
+*.sqlite3
+
+# Python & environments
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+dist/
+build/
+.pytest_cache/
+.coverage
+
+# Hand-in coding agent sessions (prepared separately when exporting without keys)
+sessions/
