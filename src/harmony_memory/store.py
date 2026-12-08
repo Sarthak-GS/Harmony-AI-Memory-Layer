@@ -223,6 +223,40 @@ class MemoryStore:
             )
         return msg_id
 
+    def update_message_memories(self, message_id: str, extracted_memory_ids: Iterable[str]) -> None:
+        ids_json = json.dumps(list(extracted_memory_ids))
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE messages SET extracted_memory_ids = ? WHERE message_id = ?",
+                (ids_json, message_id),
+            )
+
+    def link_latest_user_message(
+        self,
+        *,
+        user_id: str,
+        conversation_id: str,
+        content: str,
+        extracted_memory_ids: Iterable[str],
+    ) -> None:
+        ids = list(extracted_memory_ids)
+        if not ids:
+            return
+        with self._lock, self._conn:
+            row = self._conn.execute(
+                """
+                SELECT message_id FROM messages
+                WHERE user_id = ? AND conversation_id = ? AND role = 'user' AND content = ? AND redacted = 0
+                ORDER BY rowid DESC LIMIT 1
+                """,
+                (user_id, conversation_id, content),
+            ).fetchone()
+            if row is not None:
+                self._conn.execute(
+                    "UPDATE messages SET extracted_memory_ids = ? WHERE message_id = ?",
+                    (json.dumps(ids), row["message_id"]),
+                )
+
     def get_recent_messages(self, user_id: str, conversation_id: str, limit: int = 8) -> list[dict[str, str]]:
         with self._lock:
             rows = self._conn.execute(

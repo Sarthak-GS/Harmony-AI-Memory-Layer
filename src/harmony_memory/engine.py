@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from concurrent.futures import Future, ThreadPoolExecutor, wait as wait_futures
+import threading
 import time
 from typing import Sequence
 
@@ -38,8 +40,79 @@ class MemoryLayer:
         self.store = MemoryStore(settings.db_path)
         self.embedder = EmbeddingClient(settings)
         self.llm = LLMClient(settings)
+        self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="harmony-learn")
+        self._state_lock = threading.Lock()
+        self._user_locks: dict[str, threading.RLock] = {}
+        self._pending: dict[str, set[Future[IngestSummary]]] = {}
+
+    def _user_lock(self, user_id: str) -> threading.RLock:
+        with self._state_lock:
+            lock = self._user_locks.get(user_id)
+            if lock is None:
+                lock = threading.RLock()
+                self._user_locks[user_id] = lock
+            return lock
+
+    def pending_learning_count(self, user_id: str) -> int:
+        with self._state_lock:
+            return len(self._pending.get(user_id) or ())
+
+    def schedule_ingest(self, req: IngestConversationRequest) -> Future[IngestSummary]:
+        """Queue asynchronous extraction serialized per user_id."""
+        fut = self._executor.submit(self.ingest_conversation, req)
+        with self._state_lock:
+            self._pending.setdefault(req.user_id, set()).add(fut)
+
+        def _cleanup(done_fut: Future[IngestSummary]) -> None:
+            with self._state_lock:
+                bucket = self._pending.get(req.user_id)
+                if bucket is not None:
+                    bucket.discard(done_fut)
+                    if not bucket:
+                        self._pending.pop(req.user_id, None)
+
+        fut.add_done_callback(_cleanup)
+        return fut
+
+    def schedule_chat_learning(
+        self,
+        req: ChatTurnRequest,
+        resp: ChatTurnResponse,
+    ) -> Future[IngestSummary] | None:
+        """Schedule background learning for a completed chat turn when safe and needed."""
+        if req.learn_sync or resp.do_not_save_active or resp.forgotten is not None:
+            return None
+        if is_inspect_memories_query(req.message):
+            return None
+        ingest_req = IngestConversationRequest(
+            conversation_id=req.conversation_id,
+            user_id=req.user_id,
+            started_at=req.started_at,
+            save_turns=False,
+            messages=[
+                ConversationTurn(role="user", content=req.message),
+                ConversationTurn(role="assistant", content=resp.assistant_reply),
+            ],
+        )
+        return self.schedule_ingest(ingest_req)
+
+    def wait_pending(self, user_id: str | None = None, *, timeout: float | None = 30.0) -> None:
+        """Wait for queued async extractions (either for one user or all users)."""
+        while True:
+            with self._state_lock:
+                if user_id is not None:
+                    futs = list(self._pending.get(user_id) or ())
+                else:
+                    futs = [f for bucket in self._pending.values() for f in bucket]
+            if not futs:
+                return
+            wait_futures(futs, timeout=timeout)
+            if timeout is not None:
+                return
 
     def close(self) -> None:
+        self.wait_pending(timeout=15.0)
+        self._executor.shutdown(wait=True)
         self.embedder.close()
         self.llm.close()
         self.store.close()
@@ -94,16 +167,17 @@ class MemoryLayer:
         reason: str = "user_requested_forget",
     ) -> ForgetResult:
         """Delete memories everywhere immediately and insert tombstones."""
-        q_vec = None
-        if query.strip():
-            q_vec, _ = self.embedder.embed_query_fast(query, budget_ms=100)
-        return self.store.forget_by_ids_or_query(
-            user_id=user_id,
-            memory_ids=memory_ids,
-            query=query,
-            query_embedding=q_vec,
-            reason=reason,
-        )
+        with self._user_lock(user_id):
+            q_vec = None
+            if query.strip():
+                q_vec, _ = self.embedder.embed_query_fast(query, budget_ms=100)
+            return self.store.forget_by_ids_or_query(
+                user_id=user_id,
+                memory_ids=memory_ids,
+                query=query,
+                query_embedding=q_vec,
+                reason=reason,
+            )
 
     def _resolve_update_target(
         self,
@@ -139,6 +213,10 @@ class MemoryLayer:
 
     def ingest_conversation(self, req: IngestConversationRequest) -> IngestSummary:
         """Ingest a multi-turn conversation: apply forget requests, updates, policy filters, and adds."""
+        with self._user_lock(req.user_id):
+            return self._ingest_locked(req)
+
+    def _ingest_locked(self, req: IngestConversationRequest) -> IngestSummary:
         user_turns = [t.content for t in req.messages if t.role == "user"]
         full_user_text = "\n".join(user_turns)
 
@@ -301,13 +379,21 @@ class MemoryLayer:
             summary.added_ids.append(new_rec.memory_id)
             active_now.append(new_rec)
 
-        for turn in req.messages:
-            self.store.save_message(
+        if req.save_turns:
+            for turn in req.messages:
+                self.store.save_message(
+                    user_id=req.user_id,
+                    conversation_id=req.conversation_id,
+                    role=turn.role,
+                    content=turn.content,
+                    extracted_memory_ids=touched_ids if turn.role == "user" else (),
+                )
+        elif touched_ids and user_turns:
+            self.store.link_latest_user_message(
                 user_id=req.user_id,
                 conversation_id=req.conversation_id,
-                role=turn.role,
-                content=turn.content,
-                extracted_memory_ids=touched_ids if turn.role == "user" else (),
+                content=user_turns[-1],
+                extracted_memory_ids=touched_ids,
             )
 
         return summary
@@ -368,10 +454,13 @@ class MemoryLayer:
             recent_memories=recent_memories,
         )
         if forget_q:
+            # Flush any in-flight async extractions for this user before deleting so nothing stale survives.
+            self.wait_pending(req.user_id, timeout=15.0)
             forgotten = self.forget(user_id=req.user_id, query=forget_q, reason="in_chat_forget")
 
         # Handle direct memory inspection in chat ("What do you remember about me?")
         if is_inspect_memories_query(req.message):
+            self.wait_pending(req.user_id, timeout=15.0)
             t_ret = time.perf_counter()
             current = self.store.list_memories(req.user_id, status="current", limit=50)
             ret_ms = round((time.perf_counter() - t_ret) * 1000.0, 2)

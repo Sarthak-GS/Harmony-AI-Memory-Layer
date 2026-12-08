@@ -103,27 +103,32 @@ def _cmd_chat(args: argparse.Namespace) -> int:
                 console.print(f"[cyan]Started new conversation: {conv_id}[/cyan]")
                 continue
             if text == "/memories":
+                layer.wait_pending(user_id, timeout=15.0)
                 mems = layer.store.list_memories(user_id, status="all")
                 for m in mems:
                     console.print(f"  [{m.status}] ({m.category}) {m.statement}  [dim]id={m.memory_id}[/dim]")
                 continue
             if text.startswith("/forget "):
+                layer.wait_pending(user_id, timeout=15.0)
                 q = text[8:].strip()
                 res = layer.forget(user_id=user_id, query=q)
                 console.print(f"[red]Forgot {len(res.deleted_ids)} memory(s); tombstones={res.tombstones_created}[/red]")
                 continue
 
-            resp = layer.chat_turn(
-                ChatTurnRequest(
-                    user_id=user_id,
-                    conversation_id=conv_id,
-                    message=text,
-                    learn_sync=True,
-                )
+            chat_req = ChatTurnRequest(
+                user_id=user_id,
+                conversation_id=conv_id,
+                message=text,
+                learn_sync=False,
             )
+            resp = layer.chat_turn(chat_req)
+            fut = layer.schedule_chat_learning(chat_req, resp)
+            if fut is not None:
+                resp.learning_pending = True
             console.print(f"[bold green]assistant>[/bold green] {resp.assistant_reply}")
             console.print(
                 f"[dim]retrieval={resp.retrieval_ms}ms | used={len(resp.used_memories)} memories"
+                + (" | learning=async" if resp.learning_pending else "")
                 + (f" | forgotten={len(resp.forgotten.deleted_ids)}" if resp.forgotten else "")
                 + (" | OFF-THE-RECORD" if resp.do_not_save_active else "")
                 + "[/dim]"

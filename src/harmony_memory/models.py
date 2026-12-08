@@ -104,6 +104,8 @@ class IngestConversationRequest(BaseModel):
     started_at: str | None = None
     messages: list[ConversationTurn] = Field(min_length=1)
     generate_reply: bool = False
+    save_turns: bool = True
+    link_message_id: str | None = None
 
 
 class IngestSummary(BaseModel):
@@ -136,4 +138,5 @@ class ChatTurnResponse(BaseModel):
     used_memories: list[MemoryRecord] = Field(default_factory=list)
     forgotten: ForgetResult | None = None
     do_not_save_active: bool = False
+    learning_pending: bool = False
     learned_sync: IngestSummary | None = None

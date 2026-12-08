@@ -10,7 +10,6 @@ from typing import Any
 
 from pydantic import ValidationError
 from starlette.applications import Starlette
-from starlette.background import BackgroundTask
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse
 from starlette.routing import Route
@@ -19,7 +18,6 @@ from harmony_memory.config import Settings, load_settings
 from harmony_memory.engine import MemoryLayer
 from harmony_memory.models import (
     ChatTurnRequest,
-    ConversationTurn,
     IngestConversationRequest,
 )
 
@@ -81,6 +79,9 @@ _UI_HTML = """<!doctype html>
           <option value="past">Past only</option>
         </select>
       </label>
+      <label title="Unchecked: replies immediately while memory extraction runs asynchronously in the background">
+        <input id="syncLearn" type="checkbox" /> Sync learn
+      </label>
     </div>
   </header>
   <main>
@@ -131,6 +132,16 @@ function newConversation() {
   chatLog.innerHTML = '';
   appendMsg('assistant', 'Started a brand new conversation for user "' + document.getElementById('userId').value + '". Relevant memories still carry over automatically!');
 }
+let pollTimer = null;
+function schedulePoll() {
+  if (pollTimer) clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => {
+    const data = await refreshMemories();
+    if (data && data.learning_pending > 0) {
+      schedulePoll();
+    }
+  }, 700);
+}
 async function sendChat(e) {
   e.preventDefault();
   const inp = document.getElementById('msgInput');
@@ -139,18 +150,26 @@ async function sendChat(e) {
   inp.value = '';
   const user_id = document.getElementById('userId').value.trim() || 'demo_user';
   const conversation_id = document.getElementById('convId').value.trim() || 'conv_1';
+  const learn_sync = document.getElementById('syncLearn').checked;
   appendMsg('user', message);
   const res = await fetch('/chat', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({user_id, conversation_id, message, learn_sync: true})
+    body: JSON.stringify({user_id, conversation_id, message, learn_sync})
   });
   const data = await res.json();
   if (!res.ok) { appendMsg('assistant', 'Error: ' + JSON.stringify(data)); return; }
-  document.getElementById('latencyBadge').textContent = 'retrieval: ' + data.retrieval_ms + ' ms';
+  document.getElementById('latencyBadge').textContent = 'retrieval: ' + data.retrieval_ms + ' ms | turn: ' + data.total_ms + ' ms';
   const used = (data.used_memories || []).length;
-  appendMsg('assistant', data.assistant_reply, 'retrieval=' + data.retrieval_ms + 'ms | memories_used=' + used + (data.do_not_save_active ? ' | OFF THE RECORD' : ''));
+  appendMsg(
+    'assistant',
+    data.assistant_reply,
+    'retrieval=' + data.retrieval_ms + 'ms | total=' + data.total_ms + 'ms | memories_used=' + used
+      + (data.learning_pending ? ' | learning in background...' : '')
+      + (data.do_not_save_active ? ' | OFF THE RECORD' : '')
+  );
   await refreshMemories();
+  if (data.learning_pending) schedulePoll();
 }
 function renderMemories(items) {
   const box = document.getElementById('memList');
@@ -197,7 +216,9 @@ async function refreshMemories() {
   renderMemories(d.memories || []);
   const sr = await fetch('/metrics');
   const sd = await sr.json();
-  document.getElementById('statsBar').textContent = 'p95 recall: ' + sd.retrieval_p95_ms + ' ms | tombstones: ' + sd.tombstones;
+  const pendingTag = d.learning_pending > 0 ? ' | syncing memory (' + d.learning_pending + ')...' : '';
+  document.getElementById('statsBar').textContent = 'p95 recall: ' + sd.retrieval_p95_ms + ' ms | tombstones: ' + sd.tombstones + pendingTag;
+  return d;
 }
 async function searchMemories() {
   const user_id = document.getElementById('userId').value.trim() || 'demo_user';
@@ -265,25 +286,15 @@ def create_app(settings: Settings | None = None, *, layer: MemoryLayer | None = 
 
         resp = await asyncio.to_thread(memory.chat_turn, req)
 
-        # If caller opted into low-latency async learning (learn_sync=false),
-        # extract facts in the background after delivering the <300ms reply.
-        bg: BackgroundTask | None = None
-        if not req.learn_sync and not resp.do_not_save_active and resp.forgotten is None:
-            ingest_req = IngestConversationRequest(
-                conversation_id=req.conversation_id,
-                user_id=req.user_id,
-                started_at=req.started_at,
-                messages=[
-                    ConversationTurn(role="user", content=req.message),
-                    ConversationTurn(role="assistant", content=resp.assistant_reply),
-                ],
-            )
-            bg = BackgroundTask(memory.ingest_conversation, ingest_req)
+        # Schedule per-user serialized async learning after returning the reply when learn_sync=false.
+        if not req.learn_sync:
+            fut = memory.schedule_chat_learning(req, resp)
+            if fut is not None:
+                resp.learning_pending = True
 
         return JSONResponse(
             resp.model_dump(mode="json"),
             headers={"X-Memory-Retrieval-Ms": str(resp.retrieval_ms)},
-            background=bg,
         )
 
     async def ingest(request: Request) -> JSONResponse:
@@ -310,6 +321,7 @@ def create_app(settings: Settings | None = None, *, layer: MemoryLayer | None = 
                 "count": len(items),
                 "memories": [m.model_dump(mode="json") for m in items],
                 "tombstones_count": len(tombstones),
+                "learning_pending": memory.pending_learning_count(user_id),
             }
         )
 
