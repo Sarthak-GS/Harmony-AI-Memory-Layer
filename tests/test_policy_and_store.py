@@ -3,18 +3,26 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from harmony_memory.config import Settings, load_settings
 from harmony_memory.engine import MemoryLayer
+from harmony_memory.llm import LLMClient
 from harmony_memory.models import (
     ChatTurnRequest,
     ConversationTurn,
+    ExtractedCandidate,
+    ExtractionBatchOutput,
     IngestConversationRequest,
 )
 
@@ -218,6 +226,103 @@ class TestPolicyAndStore(unittest.TestCase):
                 self.assertFalse(ret.used_embeddings)
                 self.assertIsNotNone(ret.degraded_reason)
                 self.assertGreaterEqual(len(ret.hits), 1)
+            finally:
+                layer.close()
+
+    def test_env_precedence_gemini_autodetect_and_key_rotation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env_path = Path(tmp) / ".env"
+            env_path.write_text(
+                "GEMINI_API_KEY=valid-key-1,valid-key-2\n"
+                "HARMONY_ENABLE_EMBEDDINGS=false\n",
+                encoding="utf-8",
+            )
+            fake_env = {
+                "GEMINI_API_KEY": "stale-host-key",
+            }
+            with patch.dict(os.environ, fake_env, clear=True):
+                cfg = load_settings(env_file=env_path)
+            self.assertEqual(cfg.llm_provider, "gemini")
+            self.assertEqual(cfg.chat_api_key, "valid-key-1,valid-key-2")
+            self.assertEqual(cfg.chat_model, "gemini-2.5-flash-lite")
+
+            openai_env = Path(tmp) / "openai.env"
+            openai_env.write_text("OPENAI_API_KEY=sk-test\n", encoding="utf-8")
+            with patch.dict(os.environ, {}, clear=True):
+                cfg_oa = load_settings(env_file=openai_env)
+            self.assertEqual(cfg_oa.llm_provider, "openai_compat")
+
+            seen_auth: list[str] = []
+
+            def handler(request: httpx.Request) -> httpx.Response:
+                seen_auth.append(request.headers.get("authorization", ""))
+                if len(seen_auth) == 1:
+                    return httpx.Response(
+                        429,
+                        json={"error": "GenerateRequestsPerDayPerProjectPerModel-FreeTier exceeded"},
+                    )
+                if request.url.path == "/fail_all":
+                    return httpx.Response(
+                        429,
+                        json={"error": "GenerateRequestsPerDayPerProjectPerModel-FreeTier exceeded"},
+                    )
+                return httpx.Response(
+                    200,
+                    json={"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]},
+                )
+
+            client = LLMClient(cfg)
+            client._client.close()
+            client._client = httpx.Client(transport=httpx.MockTransport(handler), base_url="https://mock.local")
+            try:
+                out, _, _ = client._chat_completion(messages=[{"role": "user", "content": "hi"}])
+                self.assertEqual(out, "ok")
+                self.assertEqual(seen_auth, ["Bearer valid-key-1", "Bearer valid-key-2"])
+                # Subsequent calls keep using valid-key-2 without revisiting daily-exhausted valid-key-1.
+                out2, _, _ = client._chat_completion(messages=[{"role": "user", "content": "hi2"}])
+                self.assertEqual(out2, "ok")
+                self.assertEqual(seen_auth[-1], "Bearer valid-key-2")
+            finally:
+                client.close()
+
+    def test_spurious_update_does_not_clobber_unrelated_or_same_batch_memory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            layer = MemoryLayer(_mock_settings(tmp))
+            try:
+                layer.ingest_conversation(
+                    IngestConversationRequest(
+                        conversation_id="u_pre",
+                        user_id="u_batch",
+                        messages=[ConversationTurn(role="user", content="Keep it short.")],
+                    )
+                )
+                batch = ExtractionBatchOutput(
+                    candidates=[
+                        ExtractedCandidate(
+                            action="update",
+                            statement="User is retired.",
+                            category="identity",
+                            source_quote="I'm retired",
+                        ),
+                        ExtractedCandidate(
+                            action="update",
+                            statement="User prefers concise explanations.",
+                            category="preference",
+                            source_quote="I like short answers",
+                        ),
+                    ]
+                )
+                with patch.object(layer.llm, "extract_memories", return_value=(batch, 10, 10)):
+                    layer.ingest_conversation(
+                        IngestConversationRequest(
+                            conversation_id="u_c22",
+                            user_id="u_batch",
+                            messages=[ConversationTurn(role="user", content="I'm retired and I like short answers.")],
+                        )
+                    )
+                cur = [m.statement.lower() for m in layer.store.list_memories("u_batch", status="current")]
+                self.assertTrue(any("retired" in s for s in cur), f"missing retired in {cur}")
+                self.assertTrue(any("short" in s or "concise" in s for s in cur), f"missing concise in {cur}")
             finally:
                 layer.close()
 

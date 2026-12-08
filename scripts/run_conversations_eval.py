@@ -171,7 +171,8 @@ def evaluate_conversations(layer: MemoryLayer, jsonl_path: Path) -> tuple[bool, 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Evaluate Harmony Memory on data/conversations.jsonl")
-    parser.add_argument("--provider", choices=["openrouter", "groq", "mock"], default=None)
+    parser.add_argument("--provider", choices=["openrouter", "gemini", "groq", "mock"], default=None)
+    parser.add_argument("--model", default=None, help="Override HARMONY_CHAT_MODEL")
     parser.add_argument("--policy", choices=["consent", "strict", "permissive"], default=None)
     parser.add_argument("--file", type=Path, default=ROOT / "data" / "conversations.jsonl")
     parser.add_argument("--no-embeddings", action="store_true")
@@ -180,6 +181,8 @@ def main() -> int:
     import os
     if args.provider:
         os.environ["HARMONY_LLM_PROVIDER"] = args.provider
+    if args.model:
+        os.environ["HARMONY_CHAT_MODEL"] = args.model
     if args.policy:
         os.environ["HARMONY_SENSITIVITY_POLICY"] = args.policy
     if args.no_embeddings:

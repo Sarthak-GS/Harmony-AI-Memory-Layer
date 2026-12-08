@@ -7,7 +7,6 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_APEX_ENV = Path("/home/sarthak/Documents/project/apex/.env")
 
 
 def _read_env_map(path: Path) -> dict[str, str]:
@@ -25,15 +24,17 @@ def _read_env_map(path: Path) -> dict[str, str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Create a local .env for Harmony Memory")
-    parser.add_argument("--provider", choices=["openrouter", "groq", "mock"], default="openrouter")
+    parser.add_argument("--provider", choices=["openrouter", "gemini", "groq", "mock"], default="openrouter")
     parser.add_argument("--policy", choices=["consent", "strict", "permissive"], default="consent")
     parser.add_argument("--import-from", type=Path, default=None, help="Optional .env file to copy keys from")
     parser.add_argument("--openrouter-key", default="")
+    parser.add_argument("--gemini-key", default="")
     parser.add_argument("--groq-key", default="")
     args = parser.parse_args(argv)
 
     imported = _read_env_map(args.import_from) if args.import_from else {}
     or_key = args.openrouter_key or imported.get("OPENROUTER_API_KEY", "")
+    gemini_key = args.gemini_key or imported.get("GEMINI_API_KEYS", "") or imported.get("GEMINI_API_KEY", "")
     groq_key = args.groq_key or imported.get("GROQ_API_KEY", "")
 
     env_text = "\n".join(
@@ -42,6 +43,9 @@ def main(argv: list[str] | None = None) -> int:
             f"OPENROUTER_API_KEY={or_key}",
             "OPENROUTER_MODEL=nvidia/nemotron-3.5-super-vl:free",
             "OPENROUTER_BASE_URL=https://openrouter.ai/api/v1",
+            f"GEMINI_API_KEY={gemini_key}",
+            "GEMINI_MODEL=gemini-2.5-flash-lite",
+            "GEMINI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai",
             f"GROQ_API_KEY={groq_key}",
             "GROQ_MODEL=openai/gpt-oss-120b",
             "GROQ_BASE_URL=https://api.groq.com/openai/v1",

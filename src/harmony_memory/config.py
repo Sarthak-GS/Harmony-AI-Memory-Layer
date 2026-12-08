@@ -7,10 +7,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
 SensitivityPolicy = Literal["strict", "consent", "permissive"]
-ProviderName = Literal["openrouter", "groq", "openai_compat", "mock"]
+ProviderName = Literal["openrouter", "groq", "gemini", "openai_compat", "mock"]
 
 
 def _env_bool(value: str | None, default: bool) -> bool:
@@ -50,66 +50,97 @@ class Settings:
 
 def load_settings(env_file: str | Path | None = None) -> Settings:
     """Load configuration from `.env` (if present) and process environment."""
+    target_env: Path | None = None
     if env_file is not None:
-        load_dotenv(dotenv_path=Path(env_file), override=False)
+        candidate = Path(env_file)
+        if candidate.exists():
+            target_env = candidate
     else:
         local_env = Path.cwd() / ".env"
+        repo_env = Path(__file__).resolve().parents[2] / ".env"
         if local_env.exists():
-            load_dotenv(dotenv_path=local_env, override=False)
-        else:
-            repo_env = Path(__file__).resolve().parents[2] / ".env"
-            if repo_env.exists():
-                load_dotenv(dotenv_path=repo_env, override=False)
+            target_env = local_env
+        elif repo_env.exists():
+            target_env = repo_env
 
-    provider_raw = (os.getenv("HARMONY_LLM_PROVIDER") or "openrouter").strip().lower()
-    if provider_raw not in {"openrouter", "groq", "openai_compat", "mock"}:
+    file_env: dict[str, str] = {}
+    if target_env is not None:
+        file_env = {
+            k: v for k, v in dotenv_values(dotenv_path=target_env).items()
+            if k and v is not None and v.strip()
+        }
+
+    def get_setting(key: str, *, prefer_env_file: bool = False) -> str:
+        if prefer_env_file:
+            return (file_env.get(key) or os.getenv(key) or "").strip()
+        return (os.getenv(key) or file_env.get(key) or "").strip()
+
+    raw_env_provider = get_setting("HARMONY_LLM_PROVIDER").lower()
+    if raw_env_provider in {"openrouter", "groq", "gemini", "openai_compat", "mock"}:
+        provider_raw = raw_env_provider
+    elif get_setting("OPENROUTER_API_KEYS", prefer_env_file=True) or get_setting("OPENROUTER_API_KEY", prefer_env_file=True):
+        provider_raw = "openrouter"
+    elif get_setting("GEMINI_API_KEYS", prefer_env_file=True) or get_setting("GEMINI_API_KEY", prefer_env_file=True):
+        provider_raw = "gemini"
+    elif get_setting("GROQ_API_KEYS", prefer_env_file=True) or get_setting("GROQ_API_KEY", prefer_env_file=True):
+        provider_raw = "groq"
+    elif get_setting("OPENAI_API_KEY", prefer_env_file=True):
+        provider_raw = "openai_compat"
+    else:
         provider_raw = "openrouter"
     provider: ProviderName = provider_raw  # type: ignore[assignment]
 
     if provider == "groq":
-        chat_api_key = os.getenv("GROQ_API_KEY", "").strip()
-        chat_base_url = (os.getenv("GROQ_BASE_URL") or "https://api.groq.com/openai/v1").rstrip("/")
-        chat_model = (os.getenv("HARMONY_CHAT_MODEL") or os.getenv("GROQ_MODEL") or "openai/gpt-oss-120b").strip()
+        chat_api_key = get_setting("GROQ_API_KEYS", prefer_env_file=True) or get_setting("GROQ_API_KEY", prefer_env_file=True)
+        chat_base_url = (get_setting("GROQ_BASE_URL", prefer_env_file=True) or "https://api.groq.com/openai/v1").rstrip("/")
+        chat_model = get_setting("HARMONY_CHAT_MODEL") or get_setting("GROQ_MODEL", prefer_env_file=True) or "openai/gpt-oss-120b"
+    elif provider == "gemini":
+        chat_api_key = get_setting("GEMINI_API_KEYS", prefer_env_file=True) or get_setting("GEMINI_API_KEY", prefer_env_file=True)
+        chat_base_url = (
+            get_setting("GEMINI_BASE_URL", prefer_env_file=True)
+            or "https://generativelanguage.googleapis.com/v1beta/openai"
+        ).rstrip("/")
+        chat_model = get_setting("HARMONY_CHAT_MODEL") or get_setting("GEMINI_MODEL", prefer_env_file=True) or "gemini-2.5-flash-lite"
     elif provider == "openai_compat":
-        chat_api_key = os.getenv("OPENAI_API_KEY", "").strip()
-        chat_base_url = (os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
-        chat_model = (os.getenv("HARMONY_CHAT_MODEL") or "gpt-4o-mini").strip()
+        chat_api_key = get_setting("OPENAI_API_KEY", prefer_env_file=True)
+        chat_base_url = (get_setting("OPENAI_BASE_URL", prefer_env_file=True) or "https://api.openai.com/v1").rstrip("/")
+        chat_model = get_setting("HARMONY_CHAT_MODEL") or "gpt-4o-mini"
     elif provider == "mock":
         chat_api_key = "mock"
         chat_base_url = "mock://local"
         chat_model = "deterministic-local"
     else:
-        chat_api_key = os.getenv("OPENROUTER_API_KEY", "").strip()
-        chat_base_url = (os.getenv("OPENROUTER_BASE_URL") or "https://openrouter.ai/api/v1").rstrip("/")
+        chat_api_key = get_setting("OPENROUTER_API_KEYS", prefer_env_file=True) or get_setting("OPENROUTER_API_KEY", prefer_env_file=True)
+        chat_base_url = (get_setting("OPENROUTER_BASE_URL", prefer_env_file=True) or "https://openrouter.ai/api/v1").rstrip("/")
         chat_model = (
-            os.getenv("HARMONY_CHAT_MODEL")
-            or os.getenv("OPENROUTER_MODEL")
+            get_setting("HARMONY_CHAT_MODEL")
+            or get_setting("OPENROUTER_MODEL", prefer_env_file=True)
             or "nvidia/nemotron-3.5-super-vl:free"
-        ).strip()
+        )
 
-    policy_raw = (os.getenv("HARMONY_SENSITIVITY_POLICY") or "consent").strip().lower()
+    policy_raw = (get_setting("HARMONY_SENSITIVITY_POLICY") or "consent").lower()
     if policy_raw not in {"strict", "consent", "permissive"}:
         policy_raw = "consent"
     sensitivity_policy: SensitivityPolicy = policy_raw  # type: ignore[assignment]
 
     default_db = Path(__file__).resolve().parents[2] / "data" / "harmony_memory.db"
-    db_path = Path(os.getenv("HARMONY_DB_PATH") or str(default_db)).expanduser().resolve()
+    db_path = Path(get_setting("HARMONY_DB_PATH") or str(default_db)).expanduser().resolve()
 
     return Settings(
         llm_provider=provider,
         chat_api_key=chat_api_key,
         chat_base_url=chat_base_url,
         chat_model=chat_model,
-        chat_timeout_s=float(_env_int(os.getenv("HARMONY_CHAT_TIMEOUT_S"), 45, minimum=5)),
-        ollama_base_url=(os.getenv("OLLAMA_BASE_URL") or "http://127.0.0.1:11434/v1").rstrip("/"),
-        ollama_embed_model=(os.getenv("OLLAMA_EMBED_MODEL") or "nomic-embed-text:latest").strip(),
-        ollama_embed_api_key=(os.getenv("OLLAMA_EMBED_API_KEY") or "ollama").strip(),
-        enable_embeddings=_env_bool(os.getenv("HARMONY_ENABLE_EMBEDDINGS"), True),
-        embed_timeout_ms=_env_int(os.getenv("HARMONY_EMBED_TIMEOUT_MS"), 120, minimum=20),
+        chat_timeout_s=float(_env_int(get_setting("HARMONY_CHAT_TIMEOUT_S"), 45, minimum=5)),
+        ollama_base_url=(get_setting("OLLAMA_BASE_URL", prefer_env_file=True) or "http://127.0.0.1:11434/v1").rstrip("/"),
+        ollama_embed_model=get_setting("OLLAMA_EMBED_MODEL", prefer_env_file=True) or "nomic-embed-text:latest",
+        ollama_embed_api_key=get_setting("OLLAMA_EMBED_API_KEY", prefer_env_file=True) or "ollama",
+        enable_embeddings=_env_bool(get_setting("HARMONY_ENABLE_EMBEDDINGS"), True),
+        embed_timeout_ms=_env_int(get_setting("HARMONY_EMBED_TIMEOUT_MS"), 120, minimum=20),
         sensitivity_policy=sensitivity_policy,
-        retrieval_budget_ms=_env_int(os.getenv("HARMONY_RETRIEVAL_BUDGET_MS"), 250, minimum=50),
+        retrieval_budget_ms=_env_int(get_setting("HARMONY_RETRIEVAL_BUDGET_MS"), 250, minimum=50),
         db_path=db_path,
-        host=(os.getenv("HARMONY_HOST") or "127.0.0.1").strip(),
-        port=_env_int(os.getenv("HARMONY_PORT"), 8000, minimum=1),
-        assistant_reply_enabled=_env_bool(os.getenv("HARMONY_ASSISTANT_REPLY"), True),
+        host=get_setting("HARMONY_HOST") or "127.0.0.1",
+        port=_env_int(get_setting("HARMONY_PORT"), 8000, minimum=1),
+        assistant_reply_enabled=_env_bool(get_setting("HARMONY_ASSISTANT_REPLY"), True),
     )

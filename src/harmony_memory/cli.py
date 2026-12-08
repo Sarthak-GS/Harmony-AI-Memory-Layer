@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import uuid
 from pathlib import Path
@@ -20,8 +21,16 @@ from harmony_memory.models import ChatTurnRequest, IngestConversationRequest
 console = Console()
 
 
+def _load_cli_settings(args: argparse.Namespace):
+    if getattr(args, "provider", None):
+        os.environ["HARMONY_LLM_PROVIDER"] = args.provider
+    if getattr(args, "model", None):
+        os.environ["HARMONY_CHAT_MODEL"] = args.model
+    return load_settings()
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
-    settings = load_settings()
+    settings = _load_cli_settings(args)
     host = args.host or settings.host
     port = args.port or settings.port
     console.print(
@@ -42,8 +51,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_check(_args: argparse.Namespace) -> int:
-    settings = load_settings()
+def _cmd_check(args: argparse.Namespace) -> int:
+    settings = _load_cli_settings(args)
     layer = MemoryLayer(settings)
     try:
         emb = layer.embedder.probe()
@@ -75,7 +84,7 @@ def _cmd_check(_args: argparse.Namespace) -> int:
 
 
 def _cmd_chat(args: argparse.Namespace) -> int:
-    settings = load_settings()
+    settings = _load_cli_settings(args)
     layer = MemoryLayer(settings)
     user_id = args.user
     conv_id = args.conversation or f"cli_{uuid.uuid4().hex[:8]}"
@@ -176,7 +185,7 @@ def _cmd_forget(args: argparse.Namespace) -> int:
 
 
 def _cmd_ingest_jsonl(args: argparse.Namespace) -> int:
-    settings = load_settings()
+    settings = _load_cli_settings(args)
     layer = MemoryLayer(settings)
     path = Path(args.file)
     try:
@@ -200,17 +209,25 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="harmony-memory", description="Harmony Memory Layer CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
+    provider_choices = ["openrouter", "gemini", "groq", "openai_compat", "mock"]
+
     p_serve = sub.add_parser("serve", help="Run the HTTP API and Web Chat Demo UI")
     p_serve.add_argument("--host", default=None)
     p_serve.add_argument("--port", type=int, default=None)
+    p_serve.add_argument("--provider", choices=provider_choices, default=None)
+    p_serve.add_argument("--model", default=None)
     p_serve.set_defaults(func=_cmd_serve)
 
     p_check = sub.add_parser("check", help="Verify LLM key, Ollama embeddings, and SQLite config")
+    p_check.add_argument("--provider", choices=provider_choices, default=None)
+    p_check.add_argument("--model", default=None)
     p_check.set_defaults(func=_cmd_check)
 
     p_chat = sub.add_parser("chat", help="Interactive terminal chat with long-term memory")
     p_chat.add_argument("--user", default="demo_user")
     p_chat.add_argument("--conversation", default=None)
+    p_chat.add_argument("--provider", choices=provider_choices, default=None)
+    p_chat.add_argument("--model", default=None)
     p_chat.set_defaults(func=_cmd_chat)
 
     p_mem = sub.add_parser("memories", help="Inspect stored memories for a user")
@@ -227,6 +244,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_ingest = sub.add_parser("ingest-jsonl", help="Ingest conversations from a JSONL file")
     p_ingest.add_argument("file")
+    p_ingest.add_argument("--provider", choices=provider_choices, default=None)
+    p_ingest.add_argument("--model", default=None)
     p_ingest.set_defaults(func=_cmd_ingest_jsonl)
 
     args = parser.parse_args(argv)

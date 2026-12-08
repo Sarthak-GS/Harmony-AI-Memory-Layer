@@ -185,11 +185,17 @@ class MemoryLayer:
         user_id: str,
         candidate: ExtractedCandidate,
         existing: Sequence[MemoryRecord],
+        excluded_ids: set[str] | frozenset[str] = frozenset(),
     ) -> MemoryRecord | None:
         if candidate.updates_target_id:
+            if candidate.updates_target_id in excluded_ids:
+                return None
             by_id = self.store.get_memory(user_id, candidate.updates_target_id)
-            if by_id is not None and by_id.status == "current":
-                return by_id
+            if by_id is not None:
+                if by_id.status == "current":
+                    return by_id
+                if by_id.superseded_by_id and by_id.superseded_by_id in excluded_ids:
+                    return None
 
         hint = candidate.updates_statement_hint or candidate.statement
         q_vec, _ = self.embedder.embed_query_fast(hint, budget_ms=150)
@@ -198,16 +204,29 @@ class MemoryLayer:
             query=hint,
             query_embedding=q_vec,
             top_k=5,
-            min_score=0.18,
+            min_score=0.28,
         )
         for h in hits:
-            if h.memory.status == "current" and (
-                h.memory.speaker_subject == candidate.speaker_subject
-                or (candidate.category == "fiction" and h.memory.category == "fiction")
-            ):
-                return h.memory
+            mem = h.memory
+            if mem.memory_id in excluded_ids or mem.status != "current":
+                continue
+            subject_ok = mem.speaker_subject == candidate.speaker_subject or (
+                candidate.category == "fiction" and mem.category == "fiction"
+            )
+            if not subject_ok:
+                continue
+            # Require category affinity or strong overlap so a spurious update does not clobber unrelated facts.
+            same_category = mem.category == candidate.category or "other" in {mem.category, candidate.category}
+            if same_category or h.vector_score >= 0.65 or token_jaccard(hint, mem.statement) >= 0.25:
+                return mem
         for m in existing:
-            if m.status == "current" and m.category == candidate.category and token_jaccard(hint, m.statement) >= 0.25:
+            if (
+                m.memory_id not in excluded_ids
+                and m.status == "current"
+                and m.speaker_subject == candidate.speaker_subject
+                and (m.category == candidate.category or "other" in {m.category, candidate.category})
+                and token_jaccard(hint, m.statement) >= 0.25
+            ):
                 return m
         return None
 
@@ -326,7 +345,23 @@ class MemoryLayer:
                 continue
 
             if cand.action in {"update", "retract"}:
-                target = self._resolve_update_target(user_id=req.user_id, candidate=cand, existing=active_now)
+                target = self._resolve_update_target(
+                    user_id=req.user_id,
+                    candidate=cand,
+                    existing=active_now,
+                    excluded_ids=set(touched_ids),
+                )
+                if target is None:
+                    # Avoid adding a duplicate if this spurious update matches an already-current statement.
+                    dup_up = next(
+                        (
+                            m for m in active_now
+                            if m.speaker_subject == subject and token_jaccard(m.statement, cand.statement) >= 0.85
+                        ),
+                        None,
+                    )
+                    if dup_up is not None:
+                        continue
                 new_rec = self.store.add_memory(
                     user_id=req.user_id,
                     conversation_id=req.conversation_id,
