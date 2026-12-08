@@ -16,13 +16,15 @@ You do **not** have to guess env vars, endpoints, or defaults. Everything is con
 
 ### 1. Chat & Memory-Extraction LLMs
 
+> Always copy exact model ID strings from your provider's official model catalog/docs (`OpenAI`: `platform.openai.com/docs/models`, `Gemini`: `ai.google.dev/gemini-api/docs/models`, `OpenRouter`: `openrouter.ai/models`, `Groq`: `console.groq.com/docs/models`). Invalid or deprecated model IDs will return HTTP `400`/`404`.
+
 | Provider | Default Model We Used | API Endpoint (`Base URL`) | API Key Variable | How to Switch Chat Model |
 |---|---|---|---|---|
 | **Google Gemini** (`gemini`) | `gemini-2.5-flash-lite` *(auto-falls back on `429`/`503` to `gemini-flash-lite-latest` -> `gemini-2.5-flash`)* | `https://generativelanguage.googleapis.com/v1beta/openai` | `GEMINI_API_KEY` *(or `GEMINI_API_KEYS`; comma-separated rotation)* | `--model <id>`, `GEMINI_MODEL`, or `HARMONY_CHAT_MODEL` |
 | **OpenRouter** (`openrouter`) | `nvidia/nemotron-3.5-super-vl:free` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | `--model <id>`, `OPENROUTER_MODEL`, or `HARMONY_CHAT_MODEL` |
-| **Groq** (`groq`) | `openai/gpt-oss-120b` *(also tested `qwen/qwen3.8-27b`)* | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | `--model <id>`, `GROQ_MODEL`, or `HARMONY_CHAT_MODEL` |
+| **Groq** (`groq`) | `openai/gpt-oss-120b` | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | `--model <id>`, `GROQ_MODEL`, or `HARMONY_CHAT_MODEL` |
 | **OpenAI / OpenAI-compatible** (`openai` / `openai_compat`) | `gpt-4o-mini` | `https://api.openai.com/v1` *(override via `OPENAI_BASE_URL`)* | `OPENAI_API_KEY` | `--model <id>`, `OPENAI_MODEL`, or `HARMONY_CHAT_MODEL` |
-| **Offline Test Mode** (`mock`) | `deterministic-local` | Local in-process | *(none; deterministic test double only)* | `--provider mock` |
+| **Offline Test Mode** (`mock`) | `deterministic-local` | Local in-process | *(none; offline fixture test double for `data/conversations.jsonl` only)* | `--provider mock` |
 
 * **Strict key check (no silent mock fallback):** Non-`mock` providers raise `API key required` immediately if no key is configured.
 * **Auto-detection order (when `HARMONY_LLM_PROVIDER` / `--provider` is omitted):** `OPENROUTER_API_KEY` -> `GEMINI_API_KEYS`/`GEMINI_API_KEY` -> `GROQ_API_KEY` -> `OPENAI_API_KEY`. On a clean checkout with only `OPENAI_API_KEY` set, OpenAI is chosen automatically.
@@ -41,44 +43,46 @@ You do **not** have to guess env vars, endpoints, or defaults. Everything is con
 ### 3. Ready-to-Run Examples With Custom Models or Keys (No `.env` Required)
 
 ```bash
-conda activate projects_env
+# Activate your Python 3.12+ environment (venv/conda), then run directly:
 
 # 1. Pure OpenAI evaluator setup (no Ollama required — uses gpt-4o-mini + text-embedding-3-small):
 OPENAI_API_KEY="sk-..." harmony-memory serve
 
-# 2. Custom OpenAI chat + embedding models:
-OPENAI_API_KEY="sk-..." OPENAI_MODEL="gpt-4.1-mini" OPENAI_EMBED_MODEL="text-embedding-3-large" harmony-memory serve
+# 2. Custom OpenAI chat + embedding models (use exact model IDs from OpenAI official docs):
+OPENAI_API_KEY="sk-..." OPENAI_MODEL="gpt-4o" OPENAI_EMBED_MODEL="text-embedding-3-large" harmony-memory serve
 
 # 3. Mix Groq/Gemini chat with OpenAI embeddings (if you don't run Ollama locally):
 GROQ_API_KEY="gsk_..." OPENAI_API_KEY="sk-..." HARMONY_LLM_PROVIDER=groq HARMONY_EMBED_PROVIDER=openai harmony-memory serve
 
-# 4. OpenAI chat with local Ollama embeddings (different Ollama model):
-OPENAI_API_KEY="sk-..." HARMONY_EMBED_PROVIDER=ollama OLLAMA_EMBED_MODEL="mxbai-embed-large" harmony-memory serve
+# 4. OpenAI chat with local Ollama embeddings (use exact Ollama model tag from `ollama.com/library`):
+OPENAI_API_KEY="sk-..." HARMONY_EMBED_PROVIDER=ollama OLLAMA_EMBED_MODEL="nomic-embed-text:latest" harmony-memory serve
 
-# 5. Any OpenAI-compatible proxy / vLLM / LiteLLM / Azure-style gateway:
-OPENAI_API_KEY="sk-..." OPENAI_BASE_URL="http://localhost:4000/v1" HARMONY_CHAT_MODEL="your-model" HARMONY_EMBED_PROVIDER=ollama harmony-memory serve
+# 5. Any OpenAI-compatible proxy / vLLM / LiteLLM / custom gateway:
+OPENAI_API_KEY="sk-..." OPENAI_BASE_URL="http://localhost:4000/v1" HARMONY_CHAT_MODEL="<model-id-from-gateway>" HARMONY_EMBED_PROVIDER=ollama harmony-memory serve
 ```
 
 ---
 
-## Quick Start for Beginners (Step by Step)
+## Quick Start (Step by Step)
 
-### Step 1: Make sure Ollama and your Conda environment are ready
+### Step 1: Install in Python 3.12+ (and optional local Ollama)
 
-You already have `projects_env` (Python 3.12) and Ollama with `nomic-embed-text:latest` installed on this machine. Verify both:
+Requires **Python 3.12+** (in any `venv`, `conda`, or system Python environment):
 
 ```bash
-conda activate projects_env
-ollama list                  # should show nomic-embed-text:latest
-harmony-memory check         # verifies LLM API key, Ollama embeddings, and SQLite DB
+python -m venv .venv
+source .venv/bin/activate
+pip install -e .
 ```
 
-If setting up on a fresh machine:
+* If you want free local embeddings (`nomic-embed-text:latest`) instead of OpenAI embeddings (`text-embedding-3-small`), also ensure Ollama (`ollama.com`) is running with:
 ```bash
-conda create -n projects_env python=3.12 -y
-conda activate projects_env
-pip install -e .
 ollama pull nomic-embed-text
+```
+
+Then check your setup:
+```bash
+harmony-memory check --provider gemini   # or openai / openrouter / groq / mock
 ```
 
 ### Step 2: Configure `.env` (API keys & providers)
@@ -86,34 +90,33 @@ ollama pull nomic-embed-text
 Run the helper (or copy `.env.example` to `.env`). For **Gemini**, comma-separated keys enable automatic `429` key rotation:
 
 ```bash
-# Option A: OpenRouter (free tier, 50 requests/day per free key)
-python scripts/setup_local_env.py --provider openrouter --policy consent --openrouter-key "sk-or-..."
+# Option A: OpenAI (gpt-4o-mini + text-embedding-3-small; also auto-detected whenever OPENAI_API_KEY is exported)
+python scripts/setup_local_env.py --provider openai --policy consent --openai-key "sk-..."
 
 # Option B: Google Gemini via AI Studio OpenAI-compatible API (20 req/day per project/model; supports comma-separated keys)
 python scripts/setup_local_env.py --provider gemini --policy consent --gemini-key "AIza...,AIza..."
 
-# Option C: Groq (free tier, 1,000 req/day, slower 8,000 TPM rate limit)
+# Option C: OpenRouter (free tier, 50 requests/day per free key)
+python scripts/setup_local_env.py --provider openrouter --policy consent --openrouter-key "sk-or-..."
+
+# Option D: Groq (free tier, 1,000 req/day, slower 8,000 TPM rate limit)
 python scripts/setup_local_env.py --provider groq --policy consent --groq-key "gsk_..."
 
-# Option D: OpenAI (gpt-4o-mini default; also auto-detected whenever OPENAI_API_KEY is exported)
-python scripts/setup_local_env.py --provider openai --policy consent --openai-key "sk-..."
-
-# Option E: Offline deterministic mode (0 external chat API calls; uses local Ollama embeddings)
+# Option E: Offline deterministic test mode (0 external chat API calls; uses local Ollama embeddings)
 python scripts/setup_local_env.py --provider mock --policy consent
 ```
 
 Verify your active configuration + embedding connectivity before launching:
 ```bash
-conda activate projects_env
-harmony-memory check --provider gemini      # or openrouter / groq / openai / mock
+harmony-memory check --provider openai      # or gemini / openrouter / groq / mock
 ```
 
-> **Notes on Free-Tier Providers & Models:**
+> **Notes on Providers & Models:**
 > - **Google Gemini (`gemini-2.5-flash-lite` default, `gemini-flash-lite-latest`, `gemini-2.5-flash`):** All three support strict `json_schema` extraction via Google's `/v1beta/openai` endpoint (`gemini-2.5-flash-lite` is fastest; `gemini-flash-lite-latest` is a separate daily quota pool; `gemini-2.5-flash` is slower due to thinking; avoid `gemini-flash-latest` which returned transient `503`). Free AI Studio tier allows `20` req/day per project per model (`10-15` RPM), so listing multiple project keys comma-separated in `GEMINI_API_KEY` automatically rotates across keys and temporarily falls back from `gemini-2.5-flash-lite` -> `gemini-flash-lite-latest` -> `gemini-2.5-flash` (~60s cooldown, never permanently banning any key or model).
 > - **OpenRouter (`nvidia/nemotron-3.5-super-vl:free`):** Free accounts (`0` credits) allow **`50` `:free` requests/day**. Running the entire 30-conversation `data/conversations.jsonl` file with a live LLM consumes ~30 requests.
-> - **Groq (`openai/gpt-oss-120b`, alternative `qwen/qwen3.8-27b`):** Free tier allows `1,000` req/day, but `8,000` tokens/minute (our retry logic handles `429` waits automatically).
+> - **Groq (`openai/gpt-oss-120b`):** Free tier allows `1,000` req/day, `8,000` tokens/minute (our retry logic handles `429` waits automatically). Follow exact Groq model IDs from `console.groq.com/docs/models`.
 > - **Local Ollama (`nomic-embed-text:latest`):** Unlimited and free for query/memory embeddings! Our client omits `"dimensions"` automatically so Ollama's `768`-dim model works without errors.
-> - **OpenAI (`OPENAI_API_KEY`, default `gpt-4o-mini` + `text-embedding-3-small`):** Works automatically even with no `.env` file or Ollama installed when `OPENAI_API_KEY=sk-...` is set (or `--provider openai` / `HARMONY_LLM_PROVIDER=openai`). OpenAI embeddings (`text-embedding-3-small`, configurable via `OPENAI_EMBED_MODEL` / `HARMONY_EMBED_PROVIDER=openai`) are selected automatically for OpenAI mode (or you can force local Ollama with `HARMONY_EMBED_PROVIDER=ollama`). Missing API keys for non-`mock` providers fail immediately with **`API key required`** instead of silently falling back to mock.
+> - **OpenAI (`OPENAI_API_KEY`, default `gpt-4o-mini` + `text-embedding-3-small`):** Works automatically even with no `.env` file or Ollama installed when `OPENAI_API_KEY=sk-...` is set (or `--provider openai` / `HARMONY_LLM_PROVIDER=openai`). OpenAI embeddings (`text-embedding-3-small`, configurable via `OPENAI_EMBED_MODEL` / `HARMONY_EMBED_PROVIDER=openai` — follow exact OpenAI model names from `platform.openai.com/docs/models`) are selected automatically for OpenAI mode (or force local Ollama with `HARMONY_EMBED_PROVIDER=ollama`). Missing API keys for non-`mock` providers fail immediately with **`API key required`** instead of silently falling back to mock.
 > - **`.env` Precedence Note:** API keys (`GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY`) in `.env` take priority over stale shell environment variables with the same name, while `--provider` / `HARMONY_LLM_PROVIDER` and `--model` / `HARMONY_CHAT_MODEL` override `.env` per command.
 
 ---
@@ -123,7 +126,8 @@ harmony-memory check --provider gemini      # or openrouter / groq / openai / mo
 Start the server with your chosen provider (`--provider` and optional `--model` override `.env` cleanly):
 
 ```bash
-conda activate projects_env
+# Start Web UI with OpenAI (default: gpt-4o-mini + text-embedding-3-small)
+OPENAI_API_KEY="sk-..." harmony-memory serve --provider openai
 
 # Start Web UI with Google Gemini (default: gemini-2.5-flash-lite)
 harmony-memory serve --provider gemini
@@ -136,10 +140,7 @@ harmony-memory serve --provider openrouter
 # Start Web UI with Groq (default: openai/gpt-oss-120b)
 harmony-memory serve --provider groq
 
-# Start Web UI with OpenAI (default: gpt-4o-mini; works with OPENAI_API_KEY exported directly)
-harmony-memory serve --provider openai
-
-# Start Web UI offline (deterministic extractor + local Ollama embeddings)
+# Start Web UI offline (deterministic fixture extractor + local Ollama embeddings)
 harmony-memory serve --provider mock
 ```
 
@@ -185,7 +186,8 @@ Then open **`http://127.0.0.1:8000`** in your browser. *(To demo across both you
 Pass `--provider` (and optional `--model`) to chat from your terminal with async memory learning and fast cross-session recall:
 
 ```bash
-conda activate projects_env
+# Terminal CLI with OpenAI (default: gpt-4o-mini + text-embedding-3-small)
+OPENAI_API_KEY="sk-..." harmony-memory chat --provider openai --user demo_user
 
 # Terminal CLI with Google Gemini (default: gemini-2.5-flash-lite)
 harmony-memory chat --provider gemini --user demo_user
@@ -198,10 +200,7 @@ harmony-memory chat --provider openrouter --user demo_user
 # Terminal CLI with Groq (default: openai/gpt-oss-120b)
 harmony-memory chat --provider groq --user demo_user
 
-# Terminal CLI with OpenAI (default: gpt-4o-mini)
-harmony-memory chat --provider openai --user demo_user
-
-# Terminal CLI offline (deterministic extractor + local Ollama embeddings)
+# Terminal CLI offline (deterministic fixture mode + local Ollama embeddings)
 harmony-memory chat --provider mock --user demo_user
 ```
 
@@ -221,11 +220,69 @@ harmony-memory ingest-jsonl data/conversations.jsonl
 
 ---
 
+## Running on Unknown / Unseen Conversations (Evaluator Guide)
+
+Use any live provider key (`OPENAI_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, or `OPENROUTER_API_KEY`) — **never use `--provider mock` for unseen conversations**, as `mock` is only an offline deterministic test fixture for `data/conversations.jsonl`.
+
+### Option A: Batch-ingest any unseen `.jsonl` file + inspect results
+Each line in your unseen `.jsonl` file should match:
+`{"conversation_id": "c_new_1", "user_id": "u_new", "started_at": "2026-12-08T10:00:00Z", "messages": [{"role": "user", "content": "..."}, {"role": "assistant", "content": "..."}]}` (`started_at` is optional).
+
+```bash
+# Run on a fresh isolated DB with your unseen JSONL file (e.g., OpenAI or Gemini/Groq/OpenRouter):
+OPENAI_API_KEY="sk-..." HARMONY_DB_PATH="/tmp/unseen_eval.db" \
+  harmony-memory ingest-jsonl /path/to/unseen_conversations.jsonl
+
+# Inspect every extracted current/past memory & supersedes link for a user:
+HARMONY_DB_PATH="/tmp/unseen_eval.db" harmony-memory memories --user u_new --status all --json
+
+# Test forget or search from CLI:
+HARMONY_DB_PATH="/tmp/unseen_eval.db" harmony-memory forget --user u_new --query "topic to forget"
+```
+
+*(Add `HARMONY_SENSITIVITY_POLICY=strict` if evaluating strict Legal hard-block mode, vs default `consent`.)*
+
+### Option B: Test multi-session unseen flows over HTTP REST API
+Start a clean server pointing at a fresh database (`OPENAI_API_KEY="sk-..." HARMONY_DB_PATH="/tmp/unseen_api.db" harmony-memory serve`):
+
+```bash
+# 1. Learn from an unseen message (use learn_sync:true to wait for extraction, or false for <300ms async chat):
+curl -s -X POST http://127.0.0.1:8000/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"user_id":"u_unseen","conversation_id":"sess_1","message":"I moved to Bangalore last month and prefer concise bullet responses.","learn_sync":true}'
+
+# 2. Retrieve & use memory in a brand-new conversation (same user_id, new conversation_id):
+curl -i -s -X POST http://127.0.0.1:8000/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"user_id":"u_unseen","conversation_id":"sess_2","message":"Recommend three weekend cafes nearby."}'
+# Inspect X-Memory-Retrieval-Ms header (must stay <= 300ms)
+
+# 3. Inspect current vs past memories, version history, and semantic search:
+curl -s 'http://127.0.0.1:8000/memories?user_id=u_unseen&status=all'
+curl -s -X POST http://127.0.0.1:8000/memories/search \
+  -H 'Content-Type: application/json' \
+  -d '{"user_id":"u_unseen","query":"Where does the user live?"}'
+
+# 4. Verify in-chat immediate forget & tombstone erasure:
+curl -s -X POST http://127.0.0.1:8000/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"user_id":"u_unseen","conversation_id":"sess_2","message":"Forget where I live."}'
+
+# 5. Or ingest a full multi-turn unseen conversation object directly:
+curl -s -X POST http://127.0.0.1:8000/ingest \
+  -H 'Content-Type: application/json' \
+  -d '{"conversation_id":"sess_3","user_id":"u_unseen","messages":[{"role":"user","content":"..."}]}'
+
+# 6. Check retrieval p50/p95/max latency & token metrics:
+curl -s http://127.0.0.1:8000/metrics
+```
+
+---
+
 ## Running Tests & the 30-Conversation Evaluation (`data/conversations.jsonl`)
 
 ### 1. Run full automated unit, policy, API, and 30-conversation test suite (`0` cloud quota used)
 ```bash
-conda activate projects_env
 python -m unittest tests/test_policy_and_store.py tests/test_conversations_e2e.py -v
 ```
 
